@@ -1,0 +1,14 @@
+package main
+
+import "encoding/json"
+
+func guestPingCommand() commandDefinition {
+	return commandDefinition{
+		Name:   "guest-ping",
+		Handle: handleGuestPing,
+	}
+}
+
+func handleGuestPing(_ json.RawMessage, _ *agentState) (commandResult, error) {
+	return commandResult{Response: struct{}{}}, nil
+}

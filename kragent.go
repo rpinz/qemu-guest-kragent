@@ -1,6 +1,4 @@
-// qemu-guest-kragent is a minimal QEMU Guest Agent implementation in
-// Go so I can run Gokrazy appliance images in Proxmox in Qemu and
-// can handle enough that Proxmox's web UI throws at the agent.
+// qemu-guest-kragent is a minimal QEMU Guest Agent implementation for gokrazy.
 package main
 
 import (
@@ -9,173 +7,227 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
-	"math"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
 var debug = flag.Bool("debug", false, "print debug messages")
+var guestSleep = time.Sleep
+var guestOpenFile = os.OpenFile
+var guestFindAgentDevice = findGuestAgentDevice
+var guestReadAgentReader = readAgentCharDevice
+var guestDeviceWalk = filepath.Walk
+var guestDeviceReadFile = os.ReadFile
+var guestDeviceSysRoot = "/sys/devices"
+var guestSetNonblock = unix.SetNonblock
+var guestEpollCreate1 = unix.EpollCreate1
+var guestEpollCtl = unix.EpollCtl
+var guestEpollWait = unix.EpollWait
+var guestUnixRead = unix.Read
+var guestUnixClose = unix.Close
+var guestRunAgent = runAgent
+var guestFatal = log.Fatal
+var guestFindDeviceRetryDelay = 5 * time.Second
+var guestRetrySessionErrors = true
+
+const maxRecoverableDecodeErrorsPerSession = 64
 
 func main() {
 	flag.Parse()
-	log.Printf("qemu-ga-go starting.")
-
-	dev, err := findGuestAgentDevice()
-	if err != nil {
-		log.Printf("error finding device: %v", err)
-		log.Printf("pausing process.")
-		time.Sleep(time.Duration(math.MaxInt64))
+	if err := guestRunAgent(); err != nil {
+		guestFatal(err)
 	}
-	log.Printf("found qemu guest agent virtio-serial device at %v", dev)
-	pf, err := os.OpenFile(dev, os.O_RDWR, 0666)
-	if err != nil {
-		log.Fatal(err)
+}
+
+func runAgent() error {
+	log.Printf("qemu-guest-kragent starting")
+
+	state := &agentState{
+		freezeStatus: guestFsfreezeStatusThawed,
+		execs:        newExecRegistry(),
 	}
-	defer pf.Close()
-	fd := int(pf.Fd())
-	pfReader := readAgentCharDevice(fd)
 
-	bw := bufio.NewWriter(pf)
-	je := json.NewEncoder(bw)
-
-	d := json.NewDecoder(pfReader)
 	for {
-		var m Message
-		if err := d.Decode(&m); err != nil {
-			log.Fatal(err)
-		}
-		if *debug {
-			log.Printf("Got message: %+v", m)
-		}
-
-		// Check the QEMU Guest Agent Protocol Reference
-		// for how to handle commands: https://qemu-project.gitlab.io/qemu/interop/qemu-ga-ref.html
-		switch m.Execute {
-		case "guest-sync-delimited":
-			bw.WriteByte(0xff)
-			je.Encode(Return{m.Arguments.ID})
-			bw.Flush()
-		case "guest-ping":
-			je.Encode(Return{struct{}{}})
-			bw.Flush()
-		case "guest-network-get-interfaces":
-			var iface []NetworkInterface
-			ifs, _ := net.Interfaces()
-			for _, goif := range ifs {
-				nif := NetworkInterface{
-					Name:            goif.Name,
-					HardwareAddress: goif.HardwareAddr.String(),
-				}
-				addrs, _ := goif.Addrs()
-				for _, addr := range addrs {
-					nif.Addrs = append(nif.Addrs, wireAddrFromGo(addr))
-				}
-				iface = append(iface, nif)
+		dev := waitForAgentDevice()
+		log.Printf("found guest agent device at %v", dev)
+		if err := runAgentSession(dev, state); err != nil {
+			log.Printf("guest agent session error: %v", err)
+			if !guestRetrySessionErrors {
+				return err
 			}
-			je.Encode(Return{iface})
-			bw.Flush()
-		case "guest-shutdown":
-			time.Sleep(time.Second / 4) // time for log message above to be written
-			var err error
-			switch m.Arguments.Mode {
-			case "", "powerdown":
-				err = unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF)
-			case "reboot":
-				err = unix.Reboot(unix.LINUX_REBOOT_CMD_RESTART)
-			case "halt":
-				err = unix.Reboot(unix.LINUX_REBOOT_CMD_HALT)
-			default:
-				err = errors.New("invalid shutdown mode")
-			}
-			log.Printf("Reboot for mode %q = %v", m.Arguments.Mode, err)
-		case "guest-fsfreeze-freeze":
-			count, err := fsfreezeFreeze()
-			if err != nil {
-				log.Printf("Unable to fsfreeze-freeze the filesystems: %v", err)
-				// On error, all filesystems will be thawed back.
-				// If no filesystems are frozen as a result of this call,
-				// then guest-fsfreeze-status will remain “thawed” and calling guest-fsfreeze-thaw is not necessary.
-				if _, err := fsfreezeThaw(); err != nil {
-					log.Printf("Unable to fsfreeze-thaw the previously frozen filesystems after a freeze failure: %v", err)
-				}
-				je.Encode(Return{0})
-				bw.Flush()
-				break
-			}
-			guestFsfreezeStatus = guestFsfreezeStatusFrozen
-			je.Encode(Return{count})
-			bw.Flush()
-		case "guest-fsfreeze-thaw":
-			count, err := fsfreezeThaw()
-			if err != nil {
-				log.Printf("Unable to fsfreeze-thaw the previously frozen filesystems: %v", err)
-				je.Encode(Return{0})
-				bw.Flush()
-				break
-			}
-			guestFsfreezeStatus = guestFsfreezeStatusThawed
-			je.Encode(Return{count})
-			bw.Flush()
-		case "guest-fsfreeze-status":
-			je.Encode(Return{guestFsfreezeStatus})
-			bw.Flush()
-		default:
-			log.Printf("Unhandled command %q", m.Execute)
+			guestSleep(guestFindDeviceRetryDelay)
 		}
 	}
 }
 
-func findGuestAgentDevice() (devName string, err error) {
-	// look for the /dev/vport files whose
-	// /sys/devices/pci0000\:00/0000\:00\:08.0/virtio2/virtio-ports/vport2p1/name
-	// is "org.qemu.guest_agent.0".
-	err = filepath.Walk("/sys/devices", func(path string, fi fs.FileInfo, err error) error {
+func waitForAgentDevice() string {
+	for {
+		dev, err := guestFindAgentDevice()
+		if err == nil {
+			return dev
+		}
+		log.Printf("error finding guest agent device: %v", err)
+		log.Printf("retrying device discovery in %s", guestFindDeviceRetryDelay)
+		guestSleep(guestFindDeviceRetryDelay)
+	}
+}
+
+func runAgentSession(dev string, state *agentState) error {
+	pf, err := guestOpenFile(dev, os.O_RDWR, 0o666)
+	if err != nil {
+		return err
+	}
+	defer pf.Close()
+
+	bw := bufio.NewWriter(pf)
+	enc := json.NewEncoder(bw)
+	stream := guestReadAgentReader(int(pf.Fd()))
+	dec := json.NewDecoder(stream)
+	recoverableDecodeErrors := 0
+
+	for {
+		var msg message
+		if err := dec.Decode(&msg); err != nil {
+			if !shouldRecoverDecodeError(err) {
+				return err
+			}
+			recoverableDecodeErrors++
+			if recoverableDecodeErrors > maxRecoverableDecodeErrorsPerSession {
+				return fmt.Errorf("too many invalid guest command payloads in one session: %w", err)
+			}
+			log.Printf("invalid guest command payload: %v", err)
+			stream, err = recoverMessageStream(dec, stream)
+			if err != nil {
+				return err
+			}
+			dec = json.NewDecoder(stream)
+			continue
+		}
+		recoverableDecodeErrors = 0
+		if *debug {
+			log.Printf("request: %s", msg.Execute)
+		}
+		if err := handleMessage(msg, state, bw, enc); err != nil {
+			log.Printf("command %q failed: %v", msg.Execute, err)
+		}
+	}
+}
+
+func shouldRecoverDecodeError(err error) bool {
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	return errors.As(err, &syntaxErr) || errors.As(err, &typeErr)
+}
+
+func recoverMessageStream(dec *json.Decoder, stream io.Reader) (io.Reader, error) {
+	return skipToNextMessage(io.MultiReader(dec.Buffered(), stream))
+}
+
+func skipToNextMessage(stream io.Reader) (io.Reader, error) {
+	br := bufio.NewReader(stream)
+	atStart := true
+	for {
+		b, err := br.ReadByte()
+		if err != nil {
+			return nil, err
+		}
+		if atStart {
+			switch b {
+			case ' ', '\n', '\t', '\r':
+				continue
+			case '{':
+				// Drop the opening brace of the malformed payload so recovery
+				// advances to the next message start instead of looping.
+				atStart = false
+				continue
+			}
+			atStart = false
+		}
+		if b != '{' {
+			continue
+		}
+		if err := br.UnreadByte(); err != nil {
+			return nil, err
+		}
+		return br, nil
+	}
+}
+
+type agentState struct {
+	freezeStatus string
+	execs        *execRegistry
+}
+
+type message struct {
+	Execute   string          `json:"execute,omitempty"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+}
+
+type returnEnvelope struct {
+	Val any `json:"return"`
+}
+
+type errorEnvelope struct {
+	Err qgaError `json:"error"`
+}
+
+type qgaError struct {
+	Class string `json:"class"`
+	Desc  string `json:"desc"`
+}
+
+func findGuestAgentDevice() (string, error) {
+	var devName string
+	err := guestDeviceWalk(guestDeviceSysRoot, func(path string, fi fs.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
 		if !fi.Mode().IsRegular() || !strings.Contains(path, "/virtio-ports/vport") || !strings.HasSuffix(path, "/name") {
 			return nil
 		}
-		name, err := os.ReadFile(path)
+		name, err := guestDeviceReadFile(path)
 		if err != nil {
 			return err
 		}
-		name = bytes.TrimSpace(name)
-		if string(name) != "org.qemu.guest_agent.0" {
+		if string(bytes.TrimSpace(name)) != "org.qemu.guest_agent.0" {
 			return nil
 		}
-		devName = "/dev/" + filepath.Base(filepath.Dir(path)) // get parent directory's name ("vport2p1")
+		devName = "/dev/" + filepath.Base(filepath.Dir(path))
 		return nil
 	})
 	if devName != "" {
 		return devName, nil
 	}
 	if err == nil {
-		err = errors.New("no QEMU guest agent virtio-serial socket found; is it enabled in your hypervisor? is it virtio-serial?")
+		err = errors.New("no QEMU guest agent virtio-serial socket found")
 	}
 	return "", err
 }
 
 func readAgentCharDevice(fd int) io.Reader {
-	if err := unix.SetNonblock(int(fd), false); err != nil {
-		log.Fatal(err)
+	if err := guestSetNonblock(fd, false); err != nil {
+		pr, pw := io.Pipe()
+		_ = pw.CloseWithError(err)
+		return pr
 	}
+
 	pr, pw := io.Pipe()
 	go func() {
-		epfd, err := unix.EpollCreate1(0)
+		epfd, err := guestEpollCreate1(0)
 		if err != nil {
-			log.Fatalf("EpollCreate1: %v", err)
+			_ = pw.CloseWithError(fmt.Errorf("EpollCreate1: %w", err))
+			return
 		}
-		defer unix.Close(epfd)
-		defer pw.CloseWithError(errors.New("reader ended"))
+		defer guestUnixClose(epfd)
 
 		// Note that it's important to use edge-triggered epoll here. When the
 		// hypervisor host side of the virtio-serial is not present (or not
@@ -197,90 +249,50 @@ func readAgentCharDevice(fd int) io.Reader {
 			Events: unix.EPOLLIN | unix.EPOLLET,
 			Fd:     int32(fd),
 		}
-		if err := unix.EpollCtl(epfd, unix.EPOLL_CTL_ADD, fd, &evt); err != nil {
-			log.Fatalf("EpollCtl: %v", err)
+		if err := guestEpollCtl(epfd, unix.EPOLL_CTL_ADD, fd, &evt); err != nil {
+			_ = pw.CloseWithError(fmt.Errorf("EpollCtl: %w", err))
+			return
 		}
 
 		events := make([]unix.EpollEvent, 1)
 		buf := make([]byte, 1024)
 		for {
-			n, err := unix.EpollWait(epfd, events, -1)
+			n, err := guestEpollWait(epfd, events, -1)
 			if err != nil {
-				log.Fatalf("EpollWait: %v", err)
+				if errors.Is(err, syscall.EINTR) {
+					continue
+				}
+				_ = pw.CloseWithError(fmt.Errorf("EpollWait: %w", err))
+				return
 			}
 			if n == 0 {
-				log.Fatalf("unexpected 0 epollwait")
-			}
-			if *debug {
-				log.Printf("epoll_wait: %+v", events[0])
+				continue
 			}
 			for {
-				n, err := unix.Read(fd, buf)
-				if *debug {
-					var logBuf []byte
-					if n >= 0 {
-						logBuf = buf[:n]
-					}
-					log.Printf("read: (%v, %v): %q", n, err, logBuf)
-				}
+				n, err := guestUnixRead(fd, buf)
 				if n > 0 {
 					if _, err := pw.Write(buf[:n]); err != nil {
-						log.Fatalf("pipe write: %v", err)
+						_ = pw.CloseWithError(fmt.Errorf("pipe write: %w", err))
 						return
 					}
 					continue
 				}
 				if err != nil {
-					log.Fatalf("Read: %v", err)
+					if errors.Is(err, syscall.EINTR) {
+						continue
+					}
+					if errors.Is(err, syscall.EAGAIN) {
+						break
+					}
+					_ = pw.CloseWithError(fmt.Errorf("Read: %w", err))
+					return
+				}
+				if n == 0 {
+					break
 				}
 				break
 			}
 		}
-
 	}()
 	return pr
-}
-
-type Message struct {
-	Execute   string      `json:"execute,omitempty"`
-	Arguments MessageArgs `json:"arguments,omitempty"`
-}
-
-type Return struct {
-	Val any `json:"return"`
-}
-
-type MessageArgs struct {
-	ID   int64  `json:"id,omitempty"`
-	Mode string `json:"mode"` // "halt" or "powerdown" (default) for "guest-shutdown"
-}
-
-type NetworkInterface struct {
-	Name            string      `json:"name"`
-	HardwareAddress string      `json:"hardware-address,omitempty"` // "00:00:00:00:00:00"
-	Addrs           []IPAddress `json:"ip-addresses"`
-}
-
-type IPAddress struct {
-	Type   string `json:"ip-address-type"` // "ipv4" or "ipv6"
-	Addr   string `json:"ip-address"`      // "127.0.0.1"
-	Prefix int    `json:"prefix"`          // 8
-	// TODO: "statistics" (if it's useful)
-}
-
-func wireAddrFromGo(a net.Addr) (w IPAddress) {
-	n, ok := a.(*net.IPNet)
-	if ok {
-		w.Addr = n.IP.String()
-		if n.IP.To4() == nil {
-			w.Type = "ipv6"
-		} else {
-			w.Type = "ipv4"
-		}
-		ones, _ := n.Mask.Size()
-		w.Prefix = ones
-	} else {
-		w.Addr = a.String()
-	}
-	return w
 }

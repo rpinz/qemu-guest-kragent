@@ -1,0 +1,86 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"net"
+)
+
+type networkInterface struct {
+	Name            string      `json:"name"`
+	HardwareAddress string      `json:"hardware-address,omitempty"`
+	Addrs           []ipAddress `json:"ip-addresses"`
+}
+
+type ipAddress struct {
+	Type   string `json:"ip-address-type"`
+	Addr   string `json:"ip-address"`
+	Prefix int    `json:"prefix"`
+}
+
+var listNetworkInterfaces = net.Interfaces
+var interfaceAddresses = func(iface net.Interface) ([]net.Addr, error) {
+	return iface.Addrs()
+}
+
+func guestNetworkGetInterfacesCommand() commandDefinition {
+	return commandDefinition{
+		Name:   "guest-network-get-interfaces",
+		Handle: handleGuestNetworkGetInterfaces,
+	}
+}
+
+func handleGuestNetworkGetInterfaces(_ json.RawMessage, _ *agentState) (commandResult, error) {
+	ifaces, err := networkInterfaces()
+	if err != nil {
+		return commandResult{}, err
+	}
+	return commandResult{Response: ifaces}, nil
+}
+
+func networkInterfaces() ([]networkInterface, error) {
+	ifaces, err := listNetworkInterfaces()
+	if err != nil {
+		return nil, fmt.Errorf("list interfaces: %w", err)
+	}
+	out := make([]networkInterface, 0, len(ifaces))
+	for _, goIf := range ifaces {
+		nif := networkInterface{
+			Name:            goIf.Name,
+			HardwareAddress: goIf.HardwareAddr.String(),
+		}
+		addrs, err := interfaceAddresses(goIf)
+		if err != nil {
+			log.Printf("guest-network-get-interfaces: skipping addresses for %q: %v", goIf.Name, err)
+			out = append(out, nif)
+			continue
+		}
+		for _, addr := range addrs {
+			nif.Addrs = append(nif.Addrs, wireAddrFromGo(addr))
+		}
+		out = append(out, nif)
+	}
+	return out, nil
+}
+
+func wireAddrFromGo(addr net.Addr) (w ipAddress) {
+	ipNet, ok := addr.(*net.IPNet)
+	if !ok {
+		w.Addr = addr.String()
+		return w
+	}
+	w.Addr = ipNet.IP.String()
+	if ipNet.IP.To4() == nil {
+		w.Type = "ipv6"
+	} else {
+		w.Type = "ipv4"
+	}
+	ones, bits := ipNet.Mask.Size()
+	if bits == 0 {
+		w.Prefix = 0
+		return w
+	}
+	w.Prefix = ones
+	return w
+}

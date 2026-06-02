@@ -1,5 +1,5 @@
-module github.com/bradfitz/qemu-guest-kragent
+module github.com/rpinz/qemu-guest-kragent
 
-go 1.19
+go 1.26
 
-require golang.org/x/sys v0.6.0
+require golang.org/x/sys v0.45.0
