@@ -408,8 +408,12 @@ func TestFreezeMountPointsSpecialErrorBranches(t *testing.T) {
 		}
 		return syscall.EIO
 	}
-	if _, err := freezeMountPoints([]mountEntry{{fsFile: m1}, {fsFile: m2}}); err == nil || !strings.Contains(err.Error(), "rollback thaw failed") {
+	_, err = freezeMountPoints([]mountEntry{{fsFile: m1}, {fsFile: m2}})
+	if err == nil || !strings.Contains(err.Error(), "rollback thaw failed") {
 		t.Fatalf("error = %v, want rollback failure annotation", err)
+	}
+	if !errors.Is(err, syscall.EIO) {
+		t.Fatalf("error = %v, want the freeze errno to stay wrapped after a failed rollback", err)
 	}
 }
 
@@ -467,7 +471,7 @@ func TestWithFreezeRollbackErrBranches(t *testing.T) {
 	fsfreezeClose = func(f *os.File) error { return f.Close() }
 	fsfreezeIoctl = func(_ uintptr, _ uintptr) error { return syscall.EINVAL }
 	baseErr := errors.New("base")
-	if got := withFreezeRollbackErr([]string{path}, baseErr); got != baseErr {
+	if got := withFreezeRollbackErr([]string{path}, baseErr); !errors.Is(got, baseErr) || got.Error() != baseErr.Error() {
 		t.Fatalf("withFreezeRollbackErr rollback success = %v, want base err", got)
 	}
 }

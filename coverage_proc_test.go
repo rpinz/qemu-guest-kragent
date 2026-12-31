@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,6 +89,18 @@ func TestRunFstrimOnMountSyscallPaths(t *testing.T) {
 	}
 	if trimmed != 8192 || minimum != 4096 {
 		t.Fatalf("trimmed, minimum = %d, %d; want 8192, 4096", trimmed, minimum)
+	}
+
+	guestFstrimIoctl = func(_ uintptr, r *fstrimRange) syscall.Errno {
+		r.Len = ^uint64(0)
+		return 0
+	}
+	if trimmed, _, err := runFstrimOnMount(tmp, 0); err != nil || trimmed != math.MaxInt64 {
+		t.Fatalf("trimmed = %d, %v; want MaxInt64 clamp", trimmed, err)
+	}
+
+	if _, _, err := runFstrimOnMount(tmp, -1); err == nil {
+		t.Fatal("expected negative minimum error")
 	}
 
 	guestFstrimIoctl = func(uintptr, *fstrimRange) syscall.Errno {

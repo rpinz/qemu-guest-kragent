@@ -48,9 +48,9 @@ func getGuestFilesystemInfo() ([]guestFilesystemInfo, error) {
 			log.Printf("guest-get-fsinfo: skipping mount %q: %v", mp.fsFile, err)
 			continue
 		}
-		blockSize := uint64(st.Frsize)
+		blockSize := positiveUint64(st.Frsize)
 		if blockSize == 0 {
-			blockSize = uint64(st.Bsize)
+			blockSize = positiveUint64(st.Bsize)
 		}
 		usedBytes := (st.Blocks - st.Bfree) * blockSize
 		totalBytesPrivileged := st.Blocks * blockSize
@@ -71,4 +71,13 @@ func getGuestFilesystemInfo() ([]guestFilesystemInfo, error) {
 
 func uint64Ptr(v uint64) *uint64 {
 	return &v
+}
+
+// positiveUint64 converts a statfs field, whose width and signedness vary by
+// GOARCH, treating non-positive values as unset.
+func positiveUint64[T int32 | int64 | uint32 | uint64](v T) uint64 {
+	if v <= 0 {
+		return 0
+	}
+	return uint64(v)
 }

@@ -319,9 +319,14 @@ func readAgentCharDevice(fd int) io.Reader {
 		// get nothing (0, nil), and go back into epoll_wait. Here edge triggered
 		// saves the day: it blocks until we change from IN|HUP to something else,
 		// usually back to just readable (without HUP) and we continue.
+		epollFd, err := toInt32(fd)
+		if err != nil {
+			_ = pw.CloseWithError(fmt.Errorf("EpollCtl: fd %w", err))
+			return
+		}
 		evt := unix.EpollEvent{
 			Events: unix.EPOLLIN | unix.EPOLLET,
-			Fd:     int32(fd),
+			Fd:     epollFd,
 		}
 		if err := guestEpollCtl(epfd, unix.EPOLL_CTL_ADD, fd, &evt); err != nil {
 			_ = pw.CloseWithError(fmt.Errorf("EpollCtl: %w", err))

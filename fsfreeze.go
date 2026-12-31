@@ -116,7 +116,7 @@ func withFreezeRollbackErr(frozenPaths []string, err error) error {
 		return err
 	}
 	if rollbackErr := thawMountPaths(frozenPaths); rollbackErr != nil {
-		return fmt.Errorf("%v (rollback thaw failed: %v)", err, rollbackErr)
+		return fmt.Errorf("%w (rollback thaw failed: %w)", err, rollbackErr)
 	}
 	return err
 }
