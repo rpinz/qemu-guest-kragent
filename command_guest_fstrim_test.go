@@ -12,7 +12,7 @@ func TestHandleGuestFstrim(t *testing.T) {
 	guestFstrimFunc = func(minimum int64) (guestFilesystemTrimResponse, error) {
 		return guestFilesystemTrimResponse{
 			Paths: []guestFilesystemTrimResult{
-				{Path: "/", Minimum: int64Ptr(minimum), Trimmed: int64Ptr(1024)},
+				{Path: "/", Minimum: new(minimum), Trimmed: new(int64(1024))},
 			},
 		}, nil
 	}

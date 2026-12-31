@@ -213,8 +213,8 @@ func recoverMessageStream(buffered, stream io.Reader, offset int64) (io.Reader, 
 	// Do not dispatch nested objects from inside a malformed request.
 	_, _ = io.CopyN(io.Discard, buffered, max(offset-1, 0))
 	tail, _ := io.ReadAll(buffered)
-	if i := bytes.IndexByte(tail, '\n'); i >= 0 {
-		return io.MultiReader(bytes.NewReader(tail[i+1:]), stream), nil
+	if _, after, ok := bytes.Cut(tail, []byte{'\n'}); ok {
+		return io.MultiReader(bytes.NewReader(after), stream), nil
 	}
 	var b [1]byte
 	for {

@@ -84,8 +84,8 @@ func runGuestFstrim(minimum int64) (guestFilesystemTrimResponse, error) {
 		if err != nil {
 			result.Error = err.Error()
 		} else {
-			result.Trimmed = int64Ptr(trimmed)
-			result.Minimum = int64Ptr(effectiveMinimum)
+			result.Trimmed = new(trimmed)
+			result.Minimum = new(effectiveMinimum)
 		}
 		results = append(results, result)
 	}
@@ -119,8 +119,4 @@ func clampInt64(v uint64) int64 {
 		return math.MaxInt64
 	}
 	return int64(v)
-}
-
-func int64Ptr(v int64) *int64 {
-	return &v
 }

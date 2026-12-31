@@ -60,8 +60,7 @@ func handleMessage(msg message, state *agentState, bw *bufio.Writer) error {
 	result, err := dispatchMessage(msg, state)
 	if err != nil {
 		class := "GenericError"
-		var notFound commandNotFoundError
-		if errors.As(err, &notFound) {
+		if _, ok := errors.AsType[commandNotFoundError](err); ok {
 			class = "CommandNotFound"
 		}
 		return writeResponse(bw, errorEnvelope{

@@ -60,17 +60,13 @@ func getGuestFilesystemInfo() ([]guestFilesystemInfo, error) {
 			Name:                 mp.fsSpec,
 			Mountpoint:           mp.fsFile,
 			Type:                 mp.fsType,
-			UsedBytes:            uint64Ptr(usedBytes),
-			TotalBytes:           uint64Ptr(totalBytes),
-			TotalBytesPrivileged: uint64Ptr(totalBytesPrivileged),
+			UsedBytes:            new(usedBytes),
+			TotalBytes:           new(totalBytes),
+			TotalBytesPrivileged: new(totalBytesPrivileged),
 			Disk:                 []map[string]any{},
 		})
 	}
 	return out, nil
-}
-
-func uint64Ptr(v uint64) *uint64 {
-	return &v
 }
 
 // positiveUint64 converts a statfs field, whose width and signedness vary by

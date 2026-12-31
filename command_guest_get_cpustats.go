@@ -110,22 +110,22 @@ func parseCPUStatLine(line string, ticksPerSecond uint64) (guestCPUStats, bool, 
 		Idle:   values[3],
 	}
 	if len(values) > 4 {
-		out.IOWait = uint64Ptr(values[4])
+		out.IOWait = new(values[4])
 	}
 	if len(values) > 5 {
-		out.IRQ = uint64Ptr(values[5])
+		out.IRQ = new(values[5])
 	}
 	if len(values) > 6 {
-		out.SoftIRQ = uint64Ptr(values[6])
+		out.SoftIRQ = new(values[6])
 	}
 	if len(values) > 7 {
-		out.Steal = uint64Ptr(values[7])
+		out.Steal = new(values[7])
 	}
 	if len(values) > 8 {
-		out.Guest = uint64Ptr(values[8])
+		out.Guest = new(values[8])
 	}
 	if len(values) > 9 {
-		out.GuestNice = uint64Ptr(values[9])
+		out.GuestNice = new(values[9])
 	}
 	return out, true, nil
 }

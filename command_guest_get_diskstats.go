@@ -103,27 +103,27 @@ func parseDiskStatsLine(line string) (guestDiskStatsInfo, error) {
 	}
 
 	stats := guestDiskStats{
-		ReadIOs:      uint64Ptr(values[0]),
-		ReadMerges:   uint64Ptr(values[1]),
-		ReadSectors:  uint64Ptr(values[2]),
-		ReadTicks:    uint64Ptr(values[3]),
-		WriteIOs:     uint64Ptr(values[4]),
-		WriteMerges:  uint64Ptr(values[5]),
-		WriteSectors: uint64Ptr(values[6]),
-		WriteTicks:   uint64Ptr(values[7]),
-		IOsPgr:       uint64Ptr(values[8]),
-		TotalTicks:   uint64Ptr(values[9]),
-		WeightTicks:  uint64Ptr(values[10]),
+		ReadIOs:      new(values[0]),
+		ReadMerges:   new(values[1]),
+		ReadSectors:  new(values[2]),
+		ReadTicks:    new(values[3]),
+		WriteIOs:     new(values[4]),
+		WriteMerges:  new(values[5]),
+		WriteSectors: new(values[6]),
+		WriteTicks:   new(values[7]),
+		IOsPgr:       new(values[8]),
+		TotalTicks:   new(values[9]),
+		WeightTicks:  new(values[10]),
 	}
 	if len(values) > 14 {
-		stats.DiscardIOs = uint64Ptr(values[11])
-		stats.DiscardMerges = uint64Ptr(values[12])
-		stats.DiscardSectors = uint64Ptr(values[13])
-		stats.DiscardTicks = uint64Ptr(values[14])
+		stats.DiscardIOs = new(values[11])
+		stats.DiscardMerges = new(values[12])
+		stats.DiscardSectors = new(values[13])
+		stats.DiscardTicks = new(values[14])
 	}
 	if len(values) > 16 {
-		stats.FlushIOs = uint64Ptr(values[15])
-		stats.FlushTicks = uint64Ptr(values[16])
+		stats.FlushIOs = new(values[15])
+		stats.FlushTicks = new(values[16])
 	}
 
 	return guestDiskStatsInfo{
