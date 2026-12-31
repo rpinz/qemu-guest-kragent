@@ -18,7 +18,7 @@ concurrency:
 # gosec runs as a blocking linter inside golangci-lint (see .golangci.yml).
 jobs:
   govulncheck:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,7 +29,7 @@ jobs:
         run: make vulncheck
 
   codeql:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read

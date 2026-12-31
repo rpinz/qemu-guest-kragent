@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
       actions: read # query the CI run for the tagged commit
@@ -36,6 +36,8 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          syft-version: v1.58.0
 
       # Creates a draft release; a maintainer publishes it after review, which
       # triggers post-release.yml.

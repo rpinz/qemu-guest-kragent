@@ -14,12 +14,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -29,8 +31,28 @@ const (
 	stampedVer  = "e2e"
 	bootTimeout = 3 * time.Minute
 	agentPkg    = "github.com/rpinz/qemu-guest-kragent"
-	// rtr7/kernel boots on QEMU's default x86 machine with a serial console.
-	kernelPkg = "github.com/rtr7/kernel"
+)
+
+// Every module gok would otherwise fetch at @latest is pinned, so the e2e
+// result only changes when a version is bumped deliberately.
+var (
+	// kernels are the amd64 gokrazy kernels that boot in QEMU.
+	kernels = []struct{ name, pkg, version string }{
+		// Upstream kernel.org build for PCs and VMs (Proxmox/QEMU guests).
+		{"gokrazy-kernel.amd64", "github.com/gokrazy/kernel.amd64", "v0.0.0-20261221172526-95dc67e9fd61"},
+		// Used by gokrazy's QEMU guide and its x86-64 QEMU CI target.
+		{"rtr7-kernel", "github.com/rtr7/kernel", "v0.0.0-20261221103822-0395c4a183f3"},
+	}
+	// pinnedBuilddirs maps gok builddir package paths to module@version. gok
+	// uses an existing builddir instead of creating one.
+	pinnedBuilddirs = map[string]string{
+		"github.com/gokrazy/gokrazy":               "github.com/gokrazy/gokrazy@v0.0.0-20261208205044-451ecf75b67a",
+		"github.com/gokrazy/gokrazy/cmd/dhcp":      "github.com/gokrazy/gokrazy@v0.0.0-20261208205044-451ecf75b67a",
+		"github.com/gokrazy/gokrazy/cmd/heartbeat": "github.com/gokrazy/gokrazy@v0.0.0-20261208205044-451ecf75b67a",
+		"github.com/gokrazy/gokrazy/cmd/ntp":       "github.com/gokrazy/gokrazy@v0.0.0-20261208205044-451ecf75b67a",
+		"github.com/gokrazy/gokrazy/cmd/randomd":   "github.com/gokrazy/gokrazy@v0.0.0-20261208205044-451ecf75b67a",
+		"github.com/gokrazy/rpi-eeprom":            "github.com/gokrazy/rpi-eeprom@v0.0.0-20261221172504-243b4abcf93c",
+	}
 )
 
 func TestGokrazyQEMU(t *testing.T) {
@@ -43,12 +65,26 @@ func TestGokrazyQEMU(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, k := range kernels {
+		t.Run(k.name, func(t *testing.T) {
+			testKernel(t, repoRoot, k.pkg, k.version)
+		})
+	}
+}
+
+func testKernel(t *testing.T, repoRoot, kernel, kernelVersion string) {
 	work := t.TempDir()
-	img := buildImage(t, repoRoot, work)
+	img := buildImage(t, repoRoot, work, kernel, kernelVersion)
 
 	ctx, cancel := context.WithTimeout(context.Background(), bootTimeout)
 	defer cancel()
-	sock := filepath.Join(work, "qga.sock")
+	// Unix socket paths are limited to 108 bytes; t.TempDir() can exceed that.
+	sockDir, err := os.MkdirTemp("", "qga")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "qga.sock")
 	console := filepath.Join(work, "console.log")
 	qemu := startQEMU(ctx, t, img, sock, console)
 	defer func() {
@@ -139,7 +175,7 @@ func TestGokrazyQEMU(t *testing.T) {
 	}
 }
 
-func buildImage(t *testing.T, repoRoot, work string) string {
+func buildImage(t *testing.T, repoRoot, work, kernel, kernelVersion string) string {
 	t.Helper()
 	parent := filepath.Join(work, "gokrazy")
 	instDir := filepath.Join(parent, hostname)
@@ -150,8 +186,8 @@ func buildImage(t *testing.T, repoRoot, work string) string {
 		"Hostname":        hostname,
 		"Update":          map[string]any{"HTTPPassword": "e2e"},
 		"Environment":     []string{"GOOS=linux", "GOARCH=amd64"},
-		"KernelPackage":   kernelPkg,
-		"FirmwarePackage": kernelPkg,
+		"KernelPackage":   kernel,
+		"FirmwarePackage": kernel,
 		"SerialConsole":   "ttyS0,115200",
 		"Packages":        []string{},
 		"PackageConfig": map[string]any{
@@ -166,6 +202,23 @@ func buildImage(t *testing.T, repoRoot, work string) string {
 	}
 	if err := os.WriteFile(filepath.Join(instDir, "config.json"), b, 0o644); err != nil {
 		t.Fatal(err)
+	}
+	pins := maps.Clone(pinnedBuilddirs)
+	pins[kernel] = kernel + "@" + kernelVersion
+	for pkg, modVersion := range pins {
+		dir := filepath.Join(instDir, "builddir", filepath.FromSlash(pkg))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gomod := "module gokrazy/build/" + hostname + "\n"
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("go", "get", modVersion)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("pin %s in %s: %v\n%s", modVersion, pkg, err, out)
+		}
 	}
 
 	gok := func(args ...string) {
@@ -184,6 +237,16 @@ func buildImage(t *testing.T, repoRoot, work string) string {
 	start := time.Now()
 	gok("overwrite", "--full", img, "--target_storage_bytes", "1258299392")
 	t.Logf("built %s in %s", img, time.Since(start).Round(time.Second))
+
+	for pkg, modVersion := range pins {
+		mod, version, _ := strings.Cut(modVersion, "@")
+		cmd := exec.Command("go", "list", "-m", "-f", "{{.Version}}", mod)
+		cmd.Dir = filepath.Join(instDir, "builddir", filepath.FromSlash(pkg))
+		out, err := cmd.Output()
+		if err != nil || strings.TrimSpace(string(out)) != version {
+			t.Fatalf("builddir %s uses %s %q (err %v), want pinned %s", pkg, mod, out, err, version)
+		}
+	}
 	return img
 }
 
@@ -238,6 +301,10 @@ func dialAgent(ctx context.Context, t *testing.T, sock string) *agentConn {
 		conn, err := net.Dial("unix", sock)
 		if err == nil {
 			return &agentConn{conn: conn, r: bufio.NewReader(conn)}
+		}
+		// Retry only while QEMU has not created or started listening on the socket.
+		if !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ECONNREFUSED) {
+			t.Fatalf("connect %s: %v", sock, err)
 		}
 		select {
 		case <-ctx.Done():

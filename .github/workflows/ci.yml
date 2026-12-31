@@ -18,7 +18,7 @@ concurrency:
 jobs:
   lint:
     name: Lint
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,8 +35,8 @@ jobs:
         run: make shellcheck
 
   test:
-    # "pinned" is the go.mod toolchain that releases are built with; "stable"
-    # is a forward-compatibility canary.
+    # "go.mod" is the exact toolchain directive that releases are built with;
+    # "stable" is a forward-compatibility canary.
     name: Test (${{ matrix.runner }}, Go ${{ matrix.go }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
@@ -44,9 +44,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-latest, go: pinned, go-version-file: go.mod }
-          - { runner: ubuntu-24.04-arm, go: pinned, go-version-file: go.mod }
-          - { runner: ubuntu-latest, go: stable, go-version: stable }
+          - { runner: ubuntu-26.04, go: go.mod, go-version-file: go.mod }
+          - { runner: ubuntu-26.04-arm, go: go.mod, go-version-file: go.mod }
+          - { runner: ubuntu-26.04, go: stable, go-version: stable }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -64,7 +64,7 @@ jobs:
 
   test-32bit:
     name: Test (linux/386)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,7 +75,7 @@ jobs:
 
   e2e:
     name: E2E (gokrazy on QEMU)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -102,7 +102,7 @@ jobs:
     # surface on the PR instead of after a tag.
     name: Release preflight
     needs: [lint, test, test-32bit]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -112,6 +112,8 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          syft-version: v1.58.0
       # Same prebuilt GoReleaser as release.yml; building it from source needs a
       # newer Go than go.mod pins. The project itself builds with the go.mod Go.
       - name: GoReleaser snapshot

@@ -12,10 +12,10 @@ Use this package path in gokrazy instance config:
 
 ## Development, CI, and releases
 
-`make help` lists the targets. Tool versions are pinned in the `Makefile`, and CI runs the same targets.
+`make help` lists the targets. Tool versions are pinned in the `Makefile`, and CI runs the same targets. `go.mod` requires Go 1.27 for consumers, and its `toolchain go1.27.5` line pins the exact Go that CI and releases use. Workflow actions are pinned to commit SHAs, and runners to `ubuntu-26.04`. Dependabot proposes updates weekly.
 
 - `make ci` runs the local gates: `go mod tidy`, golangci-lint for linux/amd64, arm64, arm, and 386, race tests with a coverage gate (`COVERAGE_MIN`, default 90%), 32-bit tests, govulncheck, actionlint, and shellcheck. golangci-lint includes gosec; `.golangci.yml` explains the excluded rules.
-- `make e2e` builds a gokrazy image from this checkout with `gok`, boots it under `qemu-system-x86_64` with a QGA virtio-serial channel, and drives the agent from the host. It runs sync, ping, info, file I/O, and other commands, and ends with `guest-shutdown`, which must power off the VM. It needs `gok` (`make install-gok`) and QEMU, and uses KVM when available. The test also checks that gokrazy's `GoBuildFlags` can stamp the `guest-info` version: `"GoBuildFlags": ["-ldflags=-X main.firmwareVersion=1.2.3"]`.
+- `make e2e` builds a gokrazy image from this checkout with `gok`, boots it under `qemu-system-x86_64` with a QGA virtio-serial channel, and drives the agent from the host. It runs sync, ping, info, file I/O, and other commands, and ends with `guest-shutdown`, which must power off the VM. It boots both amd64 gokrazy kernels: `gokrazy/kernel.amd64` (upstream, for PCs and VMs) and `rtr7/kernel` (used by gokrazy's QEMU guide). The kernels and gokrazy modules are pinned in the test, so results change only when you bump them. It needs `gok` (`make install-gok`) and QEMU, and uses KVM when available. The test also checks that gokrazy's `GoBuildFlags` can stamp the `guest-info` version: `"GoBuildFlags": ["-ldflags=-X main.firmwareVersion=1.2.3"]`.
 - `make snapshot` builds the release artifacts locally with GoReleaser without publishing them.
 
 GitHub Actions:
