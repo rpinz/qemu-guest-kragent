@@ -72,7 +72,8 @@ func newServer(env Env, cfg Config) (*qga.Server, *commands.Service) {
 		cfg.MaxRequestBytes = qga.DefaultMaxRequestBytes
 	}
 	svc := commands.New(env.Commands, commands.Config{Version: cfg.Version, MaxRequestBytes: cfg.MaxRequestBytes})
-	srv := &qga.Server{Dispatcher: svc.Dispatcher(), MaxRequestBytes: cfg.MaxRequestBytes, Debug: cfg.Debug}
+	dispatcher := &qga.Dispatcher{Registry: qga.NewRegistry(svc.Commands()), Frozen: svc.Frozen}
+	srv := &qga.Server{Dispatcher: dispatcher, MaxRequestBytes: cfg.MaxRequestBytes, Debug: cfg.Debug}
 	return srv, svc
 }
 

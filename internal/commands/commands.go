@@ -2,8 +2,9 @@ package commands
 
 import "github.com/rpinz/qemu-guest-kragent/internal/qga"
 
-// commands lists every command in the order guest-info reports them.
-func (s *Service) commands() []qga.Command {
+// Commands lists every command in the order guest-info reports them. The
+// handlers are bound to s and share its state.
+func (s *Service) Commands() []qga.Command {
 	return []qga.Command{
 		s.guestSyncDelimitedCommand(),
 		s.guestSyncCommand(),

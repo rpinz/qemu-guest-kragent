@@ -121,7 +121,6 @@ type Service struct {
 	execs        *execRegistry
 	files        *fileRegistry
 	freezeStatus string
-	registry     *qga.Registry
 }
 
 // New returns a Service with nothing frozen and no open handles.
@@ -136,21 +135,12 @@ func New(env Env, cfg Config) *Service {
 		files:        newFileRegistry(),
 		freezeStatus: guestFsfreezeStatusThawed,
 	}
-	s.registry = qga.NewRegistry(s.commands())
 	return s
 }
-
-// Registry returns the command registry.
-func (s *Service) Registry() *qga.Registry { return s.registry }
 
 // Frozen reports whether guest-fsfreeze-freeze froze filesystems that have not
 // been thawed.
 func (s *Service) Frozen() bool { return s.freezeStatus == guestFsfreezeStatusFrozen }
-
-// Dispatcher returns a dispatcher for the Service's commands.
-func (s *Service) Dispatcher() *qga.Dispatcher {
-	return &qga.Dispatcher{Registry: s.registry, Frozen: s.Frozen}
-}
 
 // Close closes all open guest-file handles.
 func (s *Service) Close() { s.files.closeAll() }

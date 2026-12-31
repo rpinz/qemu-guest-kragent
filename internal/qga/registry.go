@@ -67,9 +67,13 @@ func (r *Registry) Lookup(name string) (Command, bool) {
 
 // Metadata lists every command in registration order. While frozen, only
 // commands marked SafeWhenFrozen are enabled.
-func (r *Registry) Metadata(frozen bool) []Metadata {
-	out := make([]Metadata, 0, len(r.commands))
-	for _, c := range r.commands {
+func (r *Registry) Metadata(frozen bool) []Metadata { return Describe(r.commands, frozen) }
+
+// Describe lists commands in order as guest-info reports them. While frozen,
+// only commands marked SafeWhenFrozen are enabled.
+func Describe(commands []Command, frozen bool) []Metadata {
+	out := make([]Metadata, 0, len(commands))
+	for _, c := range commands {
 		out = append(out, Metadata{
 			Enabled:         !frozen || c.SafeWhenFrozen,
 			Name:            c.Name,

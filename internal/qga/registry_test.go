@@ -2,6 +2,7 @@ package qga
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -44,6 +45,9 @@ func TestRegistryMetadata(t *testing.T) {
 			if m.Enabled != (!frozen || c.SafeWhenFrozen) || m.SuccessResponse != !c.NoSuccessResponse {
 				t.Errorf("Metadata(%v) for %s = %+v", frozen, m.Name, m)
 			}
+		}
+		if d := Describe(toyCommands(nil), frozen); !reflect.DeepEqual(d, got) {
+			t.Errorf("Describe(%v) = %+v, want %+v like the registry", frozen, d, got)
 		}
 	}
 }

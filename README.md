@@ -18,7 +18,7 @@ The root package, `github.com/rpinz/qemu-guest-kragent`, builds the same program
 - `internal/agent`: flags, device discovery and reconnects, and wiring of the packages below. It holds the `firmwareVersion` stamp.
 - `internal/qga`: the QGA wire protocol: framing and `0xFF` resets, request size and malformed-request limits, envelopes and error classes, argument validation, and the command registry and dispatcher.
 - `internal/transport`: finding and opening the `org.qemu.guest_agent.0` virtio-serial port, and reading it with edge-triggered epoll.
-- `internal/commands`: one `command_guest_*.go` file per QGA command, and the state they share (exec processes, file handles, freeze state).
+- `internal/commands`: one `command_guest_*.go` file per QGA command, and the state they share (exec processes, file handles, freeze state). `(*Service).Commands()` exports them; `agent` builds the registry and dispatcher.
 - `e2e`: gokrazy-in-QEMU end-to-end test (build tag `e2e`).
 - `scripts`: the coverage gate and release checks used by CI.
 

@@ -20,7 +20,7 @@ func (s *Service) guestInfoCommand() qga.Command {
 }
 
 func (s *Service) handleGuestInfo(_ json.RawMessage) (qga.Result, error) {
-	commands := s.registry.Metadata(s.Frozen())
+	commands := qga.Describe(s.Commands(), s.Frozen())
 	return qga.Result{
 		Response: guestInfo{
 			Version:           s.cfg.Version,

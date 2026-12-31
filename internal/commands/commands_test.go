@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/rpinz/qemu-guest-kragent/internal/qga"
 )
 
 func TestCommandsIncludeRequestedCommands(t *testing.T) {
@@ -36,7 +38,7 @@ func TestCommandsIncludeRequestedCommands(t *testing.T) {
 		"guest-exec":                   false,
 		"guest-exec-status":            false,
 	}
-	for _, cmd := range newTestService(t, nil).Registry().Metadata(false) {
+	for _, cmd := range qga.Describe(newTestService(t, nil).Commands(), false) {
 		if _, ok := required[cmd.Name]; ok {
 			required[cmd.Name] = true
 		}
@@ -57,7 +59,7 @@ func TestCommandsSuccessResponseMetadata(t *testing.T) {
 		"guest-suspend-ram":    true,
 		"guest-suspend-hybrid": true,
 	}
-	for _, cmd := range newTestService(t, nil).Registry().Metadata(false) {
+	for _, cmd := range qga.Describe(newTestService(t, nil).Commands(), false) {
 		if cmd.SuccessResponse == noReply[cmd.Name] {
 			t.Errorf("%s success-response = %v, want %v", cmd.Name, cmd.SuccessResponse, !noReply[cmd.Name])
 		}

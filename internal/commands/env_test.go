@@ -82,13 +82,18 @@ func newTestService(t *testing.T, edit func(*Env)) *Service {
 	return s
 }
 
-// dispatch runs one command through the Service's dispatcher, as a session would.
+// testDispatcher wires s the way the agent does.
+func testDispatcher(s *Service) *qga.Dispatcher {
+	return &qga.Dispatcher{Registry: qga.NewRegistry(s.Commands()), Frozen: s.Frozen}
+}
+
+// dispatch runs one command through a dispatcher for s, as a session would.
 func dispatch(s *Service, execute, args string) (qga.Result, error) {
 	msg := qga.Message{Execute: execute}
 	if args != "" {
 		msg.Arguments = json.RawMessage(args)
 	}
-	return s.Dispatcher().Dispatch(msg)
+	return testDispatcher(s).Dispatch(msg)
 }
 
 // writeTestFile writes content to path, creating parent directories.
@@ -184,7 +189,7 @@ func fdPath(t *testing.T, fd uintptr) string {
 func serveLines(t *testing.T, s *Service, input string) []string {
 	t.Helper()
 	var out strings.Builder
-	srv := &qga.Server{Dispatcher: s.Dispatcher(), Logf: t.Logf}
+	srv := &qga.Server{Dispatcher: testDispatcher(s), Logf: t.Logf}
 	if err := srv.Serve(strings.NewReader(input), &out); !errors.Is(err, io.EOF) {
 		t.Fatalf("Serve = %v, want EOF", err)
 	}
