@@ -25,7 +25,6 @@ func TestSupportedCommandsIncludesRequestedCommands(t *testing.T) {
 		"guest-get-cpustats":           false,
 		"guest-get-diskstats":          false,
 		"guest-get-disks":              false,
-		"guest-get-devices":            false,
 		"guest-network-get-interfaces": false,
 		"guest-network-get-route":      false,
 		"guest-shutdown":               false,
@@ -56,7 +55,7 @@ func TestExecLifecycleWithCaptureOutput(t *testing.T) {
 	ret, err := reg.start(execArgs{
 		Path:          "/bin/sh",
 		Arg:           []string{"-c", "printf beanops"},
-		CaptureOutput: true,
+		CaptureOutput: captureSeparated,
 	})
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -105,7 +104,7 @@ func TestExecStatusReportsTruncationFlags(t *testing.T) {
 
 	reg := newExecRegistry()
 	reg.results[123] = &execResult{
-		capture:      true,
+		capture:      captureSeparated,
 		exited:       true,
 		out:          []byte("x"),
 		err:          []byte("y"),
@@ -130,7 +129,7 @@ func TestExecStartRejectsWhenRegistryAtHardLimit(t *testing.T) {
 
 	reg := newExecRegistry()
 	for i := 1; i <= execRegistryHardSize; i++ {
-		reg.results[i] = &execResult{capture: true}
+		reg.results[i] = &execResult{}
 	}
 
 	_, err := reg.start(execArgs{Path: "/bin/true"})

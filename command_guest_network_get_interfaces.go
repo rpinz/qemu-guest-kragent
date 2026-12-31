@@ -5,12 +5,13 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 )
 
 type networkInterface struct {
 	Name            string      `json:"name"`
 	HardwareAddress string      `json:"hardware-address,omitempty"`
-	Addrs           []ipAddress `json:"ip-addresses"`
+	Addrs           []ipAddress `json:"ip-addresses,omitempty"`
 }
 
 type ipAddress struct {
@@ -57,30 +58,31 @@ func networkInterfaces() ([]networkInterface, error) {
 			continue
 		}
 		for _, addr := range addrs {
-			nif.Addrs = append(nif.Addrs, wireAddrFromGo(addr))
+			if wire, ok := wireAddrFromGo(addr); ok {
+				nif.Addrs = append(nif.Addrs, wire)
+			}
 		}
 		out = append(out, nif)
 	}
 	return out, nil
 }
 
-func wireAddrFromGo(addr net.Addr) (w ipAddress) {
+func wireAddrFromGo(addr net.Addr) (w ipAddress, valid bool) {
 	ipNet, ok := addr.(*net.IPNet)
-	if !ok {
-		w.Addr = addr.String()
-		return w
+	if !ok || ipNet == nil {
+		return w, false
 	}
 	w.Addr = ipNet.IP.String()
-	if ipNet.IP.To4() == nil {
-		w.Type = "ipv6"
-	} else {
-		w.Type = "ipv4"
-	}
 	ones, bits := ipNet.Mask.Size()
-	if bits == 0 {
-		w.Prefix = 0
-		return w
+	switch {
+	case ipNet.IP.To4() != nil && bits == 32:
+		w.Type = "ipv4"
+	case ipNet.IP.To16() != nil && bits == 128:
+		w.Type = "ipv6"
+		w.Addr = netip.AddrFrom16([16]byte(ipNet.IP.To16())).String()
+	default:
+		return w, false
 	}
 	w.Prefix = ones
-	return w
+	return w, true
 }

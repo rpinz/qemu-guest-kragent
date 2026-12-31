@@ -48,7 +48,10 @@ func getGuestFilesystemInfo() ([]guestFilesystemInfo, error) {
 			log.Printf("guest-get-fsinfo: skipping mount %q: %v", mp.fsFile, err)
 			continue
 		}
-		blockSize := uint64(st.Bsize)
+		blockSize := uint64(st.Frsize)
+		if blockSize == 0 {
+			blockSize = uint64(st.Bsize)
+		}
 		usedBytes := (st.Blocks - st.Bfree) * blockSize
 		totalBytesPrivileged := st.Blocks * blockSize
 		totalBytes := usedBytes + (st.Bavail * blockSize)

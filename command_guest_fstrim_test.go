@@ -43,6 +43,9 @@ func TestHandleGuestFstrimErrorPaths(t *testing.T) {
 	guestFstrimFunc = func(int64) (guestFilesystemTrimResponse, error) {
 		return guestFilesystemTrimResponse{}, errors.New("boom")
 	}
+	if _, err := handleGuestFstrim([]byte(`{"minimum":-1}`), nil); err == nil || err.Error() == "boom" {
+		t.Fatalf("negative minimum must be rejected before attempting to trim: %v", err)
+	}
 	if _, err := handleGuestFstrim([]byte(`{}`), nil); err == nil {
 		t.Fatal("expected fstrim function error")
 	}

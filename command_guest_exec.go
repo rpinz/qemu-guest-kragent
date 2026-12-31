@@ -4,8 +4,9 @@ import "encoding/json"
 
 func guestExecCommand() commandDefinition {
 	return commandDefinition{
-		Name:   "guest-exec",
-		Handle: handleGuestExec,
+		Name:        "guest-exec",
+		Handle:      handleGuestExec,
+		AcceptsArgs: true,
 	}
 }
 

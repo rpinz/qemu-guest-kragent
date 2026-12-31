@@ -13,16 +13,23 @@ type guestInfo struct {
 
 func guestInfoCommand() commandDefinition {
 	return commandDefinition{
-		Name:   "guest-info",
-		Handle: handleGuestInfo,
+		Name:           "guest-info",
+		Handle:         handleGuestInfo,
+		SafeWhenFrozen: true,
 	}
 }
 
-func handleGuestInfo(_ json.RawMessage, _ *agentState) (commandResult, error) {
+func handleGuestInfo(_ json.RawMessage, state *agentState) (commandResult, error) {
+	commands := supportedCommands()
+	if state != nil && state.freezeStatus == guestFsfreezeStatusFrozen {
+		for i := range commands {
+			commands[i].Enabled = lookupCommands()[commands[i].Name].SafeWhenFrozen
+		}
+	}
 	return commandResult{
 		Response: guestInfo{
 			Version:           firmwareVersion,
-			SupportedCommands: supportedCommands(),
+			SupportedCommands: commands,
 		},
 	}, nil
 }

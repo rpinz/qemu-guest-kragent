@@ -4,8 +4,9 @@ import "encoding/json"
 
 func guestPingCommand() commandDefinition {
 	return commandDefinition{
-		Name:   "guest-ping",
-		Handle: handleGuestPing,
+		Name:           "guest-ping",
+		Handle:         handleGuestPing,
+		SafeWhenFrozen: true,
 	}
 }
 

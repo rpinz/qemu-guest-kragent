@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 )
@@ -46,26 +45,20 @@ func fsfreezeFreezeList(mountpoints []string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("get mountpoints for fsfreeze-freeze-list: %w", err)
 	}
-	if len(mountpoints) == 0 {
+	if mountpoints == nil {
 		return freezeMountPoints(mounts)
 	}
 
-	byPath := make(map[string]mountEntry, len(mounts))
-	for _, mount := range mounts {
-		byPath[mount.fsFile] = mount
+	wanted := make(map[string]bool, len(mountpoints))
+	for _, path := range mountpoints {
+		wanted[path] = true
 	}
 	selected := make([]mountEntry, 0, len(mountpoints))
-	seen := map[string]struct{}{}
-	for _, path := range mountpoints {
-		if _, done := seen[path]; done {
-			continue
+	for _, mount := range mounts {
+		if wanted[mount.fsFile] {
+			selected = append(selected, mount)
+			delete(wanted, mount.fsFile)
 		}
-		mount, ok := byPath[path]
-		if !ok {
-			continue
-		}
-		seen[path] = struct{}{}
-		selected = append(selected, mount)
 	}
 	return freezeMountPoints(selected)
 }
@@ -73,7 +66,8 @@ func fsfreezeFreezeList(mountpoints []string) (int, error) {
 func freezeMountPoints(mounts []mountEntry) (int, error) {
 	frozenCount := 0
 	frozenPaths := make([]string, 0, len(mounts))
-	for _, mp := range mounts {
+	for i := len(mounts) - 1; i >= 0; i-- {
+		mp := mounts[i]
 		f, err := fsfreezeOpen(mp.fsFile)
 		if err != nil {
 			return 0, withFreezeRollbackErr(frozenPaths, fmt.Errorf("open mount path for fsfreeze-freeze: %w", err))
@@ -83,8 +77,6 @@ func freezeMountPoints(mounts []mountEntry) (int, error) {
 			if err == nil {
 				frozenCount++
 				frozenPaths = append(frozenPaths, mp.fsFile)
-			} else if errors.Is(err, syscall.EBUSY) {
-				frozenCount++
 			}
 			return 0, withFreezeRollbackErr(frozenPaths, fmt.Errorf("close mount path for fsfreeze-freeze: %w", closeErr))
 		}
@@ -93,11 +85,7 @@ func freezeMountPoints(mounts []mountEntry) (int, error) {
 			frozenPaths = append(frozenPaths, mp.fsFile)
 			continue
 		}
-		if errors.Is(err, syscall.EBUSY) {
-			frozenCount++
-			continue
-		}
-		if errors.Is(err, syscall.EOPNOTSUPP) {
+		if errors.Is(err, syscall.EBUSY) || errors.Is(err, syscall.EOPNOTSUPP) {
 			continue
 		}
 		return 0, withFreezeRollbackErr(frozenPaths, fmt.Errorf("fsfreeze-freeze mount %q: %w", mp.fsFile, err))
@@ -111,21 +99,17 @@ func fsfreezeThaw() (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("get mountpoints for fsfreeze-thaw: %w", err)
 	}
+	var thawErr error
 	for _, mp := range mounts {
-		f, err := fsfreezeOpen(mp.fsFile)
+		thawed, err := thawMount(mp.fsFile)
 		if err != nil {
-			return 0, fmt.Errorf("open mount path for fsfreeze-thaw: %w", err)
+			thawErr = errors.Join(thawErr, err)
 		}
-		err = fsfreezeIoctl(f.Fd(), ioctlFITHAW)
-		if closeErr := fsfreezeClose(f); closeErr != nil {
-			return 0, fmt.Errorf("close mount path for fsfreeze-thaw: %w", closeErr)
+		if thawed {
+			thawedCount++
 		}
-		if err != nil && !errors.Is(err, syscall.EINVAL) {
-			return 0, fmt.Errorf("fsfreeze-thaw mount %q: %w", mp.fsFile, err)
-		}
-		thawedCount++
 	}
-	return thawedCount, nil
+	return thawedCount, thawErr
 }
 
 func withFreezeRollbackErr(frozenPaths []string, err error) error {
@@ -139,21 +123,34 @@ func withFreezeRollbackErr(frozenPaths []string, err error) error {
 }
 
 func thawMountPaths(paths []string) error {
+	var rollbackErr error
 	for i := len(paths) - 1; i >= 0; i-- {
-		path := paths[i]
-		f, err := fsfreezeOpen(path)
-		if err != nil {
-			return fmt.Errorf("open mount path for rollback thaw %q: %w", path, err)
-		}
-		thawErr := fsfreezeIoctl(f.Fd(), ioctlFITHAW)
-		if closeErr := fsfreezeClose(f); closeErr != nil {
-			return fmt.Errorf("close mount path for rollback thaw %q: %w", path, closeErr)
-		}
-		if thawErr != nil && !errors.Is(thawErr, syscall.EINVAL) {
-			return fmt.Errorf("rollback thaw mount %q: %w", path, thawErr)
-		}
+		_, err := thawMount(paths[i])
+		rollbackErr = errors.Join(rollbackErr, err)
 	}
-	return nil
+	return rollbackErr
+}
+
+func thawMount(path string) (bool, error) {
+	f, err := fsfreezeOpen(path)
+	if err != nil {
+		return false, fmt.Errorf("open mount %q for thaw: %w", path, err)
+	}
+	thawed := false
+	for {
+		err = fsfreezeIoctl(f.Fd(), ioctlFITHAW)
+		if err != nil {
+			break
+		}
+		thawed = true
+	}
+	if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.EOPNOTSUPP) {
+		err = nil
+	}
+	if err := errors.Join(err, fsfreezeClose(f)); err != nil {
+		return thawed, fmt.Errorf("thaw mount %q: %w", path, err)
+	}
+	return thawed, nil
 }
 
 func getMountPoints() ([]mountEntry, error) {
@@ -164,7 +161,6 @@ func getMountPoints() ([]mountEntry, error) {
 	defer f.Close()
 
 	mounts := make([]mountEntry, 0, 10)
-	seenSpec := map[string]struct{}{}
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
@@ -175,36 +171,22 @@ func getMountPoints() ([]mountEntry, error) {
 		if spec == "" || spec[0] != '/' {
 			continue
 		}
-		if _, ok := seenSpec[spec]; ok {
+		switch fields[2] {
+		case "smbfs", "cifs", "nfs", "nfs4", "9p":
 			continue
 		}
-		if fields[2] == "smbfs" || fields[2] == "cifs" {
-			continue
-		}
-		if strings.HasPrefix(spec, "/dev/root") || strings.HasPrefix(spec, "/dev/loop") {
-			continue
-		}
-		if strings.HasPrefix(filepath.Base(spec), "dm-") {
-			continue
-		}
-
 		st, err := fsfreezeLstat(spec)
-		if err != nil {
+		if err != nil && spec != "/dev/root" {
 			log.Printf("fsfreeze: skipping mount %q at %q due to stat error: %v", spec, fields[1], err)
 			continue
 		}
-		if st.Mode()&os.ModeSymlink != 0 {
-			target, err := fsfreezeReadlink(spec)
-			if err != nil {
+		if err == nil && st.Mode()&os.ModeSymlink != 0 {
+			if _, err := fsfreezeReadlink(spec); err != nil {
 				log.Printf("fsfreeze: skipping mount %q at %q due to readlink error: %v", spec, fields[1], err)
-				continue
-			}
-			if strings.HasPrefix(filepath.Base(target), "dm-") {
 				continue
 			}
 		}
 
-		seenSpec[spec] = struct{}{}
 		mounts = append(mounts, mountEntry{
 			fsSpec: spec,
 			fsFile: unescapeMountField(fields[1]),

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"syscall"
 	"unsafe"
@@ -43,8 +44,9 @@ var guestFstrimIoctl = func(fd uintptr, r *fstrimRange) syscall.Errno {
 
 func guestFstrimCommand() commandDefinition {
 	return commandDefinition{
-		Name:   "guest-fstrim",
-		Handle: handleGuestFstrim,
+		Name:        "guest-fstrim",
+		Handle:      handleGuestFstrim,
+		AcceptsArgs: true,
 	}
 }
 
@@ -54,8 +56,11 @@ func handleGuestFstrim(raw json.RawMessage, _ *agentState) (commandResult, error
 		return commandResult{}, err
 	}
 	minimum := int64(0)
-	if args.Minimum != nil && *args.Minimum > 0 {
+	if args.Minimum != nil {
 		minimum = *args.Minimum
+		if minimum < 0 {
+			return commandResult{}, errors.New("minimum must not be negative")
+		}
 	}
 	resp, err := guestFstrimFunc(minimum)
 	if err != nil {
@@ -74,24 +79,22 @@ func runGuestFstrim(minimum int64) (guestFilesystemTrimResponse, error) {
 		result := guestFilesystemTrimResult{
 			Path: mp.fsFile,
 		}
-		if minimum > 0 {
-			result.Minimum = int64Ptr(minimum)
-		}
-		trimmed, err := guestFstrimOnMount(mp.fsFile, minimum)
+		trimmed, effectiveMinimum, err := guestFstrimOnMount(mp.fsFile, minimum)
 		if err != nil {
 			result.Error = err.Error()
 		} else {
 			result.Trimmed = int64Ptr(trimmed)
+			result.Minimum = int64Ptr(effectiveMinimum)
 		}
 		results = append(results, result)
 	}
 	return guestFilesystemTrimResponse{Paths: results}, nil
 }
 
-func runFstrimOnMount(path string, minimum int64) (int64, error) {
+func runFstrimOnMount(path string, minimum int64) (trimmed, effectiveMinimum int64, err error) {
 	f, err := guestFstrimOpen(path)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer f.Close()
 
@@ -102,9 +105,9 @@ func runFstrimOnMount(path string, minimum int64) (int64, error) {
 	}
 	errno := guestFstrimIoctl(f.Fd(), &r)
 	if errno != 0 {
-		return 0, os.NewSyscallError("ioctl", errno)
+		return 0, 0, os.NewSyscallError("ioctl", errno)
 	}
-	return int64(r.Len), nil
+	return int64(r.Len), int64(r.Minlen), nil
 }
 
 func int64Ptr(v int64) *int64 {

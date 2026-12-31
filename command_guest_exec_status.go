@@ -8,8 +8,9 @@ type execStatusArgs struct {
 
 func guestExecStatusCommand() commandDefinition {
 	return commandDefinition{
-		Name:   "guest-exec-status",
-		Handle: handleGuestExecStatus,
+		Name:        "guest-exec-status",
+		Handle:      handleGuestExecStatus,
+		AcceptsArgs: true,
 	}
 }
 

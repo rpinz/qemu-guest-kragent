@@ -40,6 +40,13 @@ var guestFindDeviceRetryDelay = 5 * time.Second
 var guestRetrySessionErrors = true
 
 const maxRecoverableDecodeErrorsPerSession = 64
+const syncDelimiter byte = 0xff
+
+var errStreamReset = errors.New("guest agent stream reset")
+var errRequestTooLarge = errors.New("request exceeds the guest agent size limit")
+
+// Matches upstream QEMU's per-request JSON token size limit.
+var maxRequestBytes int64 = 64 << 20
 
 func main() {
 	flag.Parse()
@@ -54,7 +61,9 @@ func runAgent() error {
 	state := &agentState{
 		freezeStatus: guestFsfreezeStatusThawed,
 		execs:        newExecRegistry(),
+		files:        newFileRegistry(),
 	}
+	defer state.files.closeAll()
 
 	for {
 		dev := waitForAgentDevice()
@@ -89,15 +98,28 @@ func runAgentSession(dev string, state *agentState) error {
 	defer pf.Close()
 
 	bw := bufio.NewWriter(pf)
-	enc := json.NewEncoder(bw)
-	stream := guestReadAgentReader(int(pf.Fd()))
-	dec := json.NewDecoder(stream)
+	var stream io.Reader = &delimitedReader{bufio.NewReader(guestReadAgentReader(int(pf.Fd())))}
+	var budget *budgetReader
+	var dec *json.Decoder
+	resetDecoder := func() {
+		budget = &budgetReader{r: stream}
+		dec = json.NewDecoder(budget)
+	}
+	resetDecoder()
 	recoverableDecodeErrors := 0
 
 	for {
-		var msg message
-		if err := dec.Decode(&msg); err != nil {
-			if !shouldRecoverDecodeError(err) {
+		budget.allow = dec.InputOffset() + maxRequestBytes
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			if errors.Is(err, errStreamReset) {
+				resetDecoder()
+				recoverableDecodeErrors = 0
+				continue
+			}
+			var syntaxErr *json.SyntaxError
+			tooLarge := errors.Is(err, errRequestTooLarge)
+			if !tooLarge && !errors.As(err, &syntaxErr) {
 				return err
 			}
 			recoverableDecodeErrors++
@@ -105,79 +127,130 @@ func runAgentSession(dev string, state *agentState) error {
 				return fmt.Errorf("too many invalid guest command payloads in one session: %w", err)
 			}
 			log.Printf("invalid guest command payload: %v", err)
-			stream, err = recoverMessageStream(dec, stream)
+			if err := writeResponse(bw, errorEnvelope{
+				Err: qgaError{Class: "GenericError", Desc: err.Error()},
+			}, false); err != nil {
+				return err
+			}
+			if tooLarge {
+				// Everything the decoder buffered belongs to the oversized request.
+				stream, err = recoverMessageStream(bytes.NewReader(nil), stream, 0)
+			} else {
+				stream, err = recoverMessageStream(dec.Buffered(), stream, syntaxErr.Offset-dec.InputOffset())
+			}
 			if err != nil {
 				return err
 			}
-			dec = json.NewDecoder(stream)
+			resetDecoder()
 			continue
 		}
 		recoverableDecodeErrors = 0
+		msg, err := decodeMessage(raw)
+		if err != nil {
+			if err := writeResponse(bw, errorEnvelope{
+				Err: qgaError{Class: "GenericError", Desc: err.Error()},
+				ID:  msg.ID,
+			}, false); err != nil {
+				return err
+			}
+			continue
+		}
 		if *debug {
 			log.Printf("request: %s", msg.Execute)
 		}
-		if err := handleMessage(msg, state, bw, enc); err != nil {
+		if err := handleMessage(msg, state, bw); err != nil {
 			log.Printf("command %q failed: %v", msg.Execute, err)
 		}
 	}
 }
 
-func shouldRecoverDecodeError(err error) bool {
-	var syntaxErr *json.SyntaxError
-	var typeErr *json.UnmarshalTypeError
-	return errors.As(err, &syntaxErr) || errors.As(err, &typeErr)
+// budgetReader stops delivering input once the request being decoded reaches
+// its byte budget, so a single oversized request cannot be buffered unbounded.
+type budgetReader struct {
+	r        io.Reader
+	n, allow int64
 }
 
-func recoverMessageStream(dec *json.Decoder, stream io.Reader) (io.Reader, error) {
-	return skipToNextMessage(io.MultiReader(dec.Buffered(), stream))
+func (b *budgetReader) Read(p []byte) (int, error) {
+	remaining := b.allow - b.n
+	if remaining <= 0 {
+		return 0, errRequestTooLarge
+	}
+	if int64(len(p)) > remaining {
+		p = p[:remaining]
+	}
+	n, err := b.r.Read(p)
+	b.n += int64(n)
+	return n, err
 }
 
-func skipToNextMessage(stream io.Reader) (io.Reader, error) {
-	br := bufio.NewReader(stream)
-	atStart := true
+type delimitedReader struct {
+	reader *bufio.Reader
+}
+
+// Surface a sentinel as a read boundary even when it interrupts a JSON token.
+func (r *delimitedReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if _, err := r.reader.Peek(1); err != nil {
+		return 0, err
+	}
+	chunk, _ := r.reader.Peek(min(len(p), r.reader.Buffered()))
+	switch i := bytes.IndexByte(chunk, syncDelimiter); {
+	case i == 0:
+		_, _ = r.reader.Discard(1)
+		return 0, errStreamReset
+	case i > 0:
+		chunk = chunk[:i]
+	}
+	n := copy(p, chunk)
+	_, _ = r.reader.Discard(n)
+	return n, nil
+}
+
+func recoverMessageStream(buffered, stream io.Reader, offset int64) (io.Reader, error) {
+	// Do not dispatch nested objects from inside a malformed request.
+	_, _ = io.CopyN(io.Discard, buffered, max(offset-1, 0))
+	tail, _ := io.ReadAll(buffered)
+	if i := bytes.IndexByte(tail, '\n'); i >= 0 {
+		return io.MultiReader(bytes.NewReader(tail[i+1:]), stream), nil
+	}
+	var b [1]byte
 	for {
-		b, err := br.ReadByte()
+		_, err := io.ReadFull(stream, b[:])
+		if errors.Is(err, errStreamReset) {
+			return stream, nil
+		}
 		if err != nil {
 			return nil, err
 		}
-		if atStart {
-			switch b {
-			case ' ', '\n', '\t', '\r':
-				continue
-			case '{':
-				// Drop the opening brace of the malformed payload so recovery
-				// advances to the next message start instead of looping.
-				atStart = false
-				continue
-			}
-			atStart = false
+		if b[0] == '\n' {
+			return stream, nil
 		}
-		if b != '{' {
-			continue
-		}
-		if err := br.UnreadByte(); err != nil {
-			return nil, err
-		}
-		return br, nil
 	}
 }
 
 type agentState struct {
 	freezeStatus string
 	execs        *execRegistry
+	files        *fileRegistry
 }
 
 type message struct {
 	Execute   string          `json:"execute,omitempty"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
+	ID        json.RawMessage `json:"id,omitempty"`
 }
 
 type returnEnvelope struct {
-	Val any `json:"return"`
+	Val any             `json:"return"`
+	ID  json.RawMessage `json:"id,omitempty"`
 }
 
 type errorEnvelope struct {
-	Err qgaError `json:"error"`
+	Err qgaError        `json:"error"`
+	ID  json.RawMessage `json:"id,omitempty"`
 }
 
 type qgaError struct {

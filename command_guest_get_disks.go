@@ -51,10 +51,23 @@ func getGuestDisks() ([]guestDiskInfo, error) {
 		if err != nil || sizeBytes == 0 {
 			continue
 		}
-		out = append(out, guestDiskInfo{
-			Name:      "/dev/" + name,
-			Partition: false,
-		})
+		device := "/dev/" + name
+		diskDir := filepath.Join(guestSysBlockPath, name)
+		out = append(out, guestDiskInfo{Name: device})
+		children, _ := guestReadDir(diskDir)
+		for _, child := range children {
+			if !child.IsDir() {
+				continue
+			}
+			if _, err := guestReadFile(filepath.Join(diskDir, child.Name(), "partition")); err != nil {
+				continue
+			}
+			out = append(out, guestDiskInfo{
+				Name:         "/dev/" + child.Name(),
+				Partition:    true,
+				Dependencies: []string{device},
+			})
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil

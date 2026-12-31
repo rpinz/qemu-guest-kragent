@@ -3,13 +3,15 @@ package main
 import "encoding/json"
 
 type syncDelimitedArgs struct {
-	ID int64 `json:"id,omitempty"`
+	ID int64 `json:"id"`
 }
 
 func guestSyncDelimitedCommand() commandDefinition {
 	return commandDefinition{
-		Name:   "guest-sync-delimited",
-		Handle: handleGuestSyncDelimited,
+		Name:           "guest-sync-delimited",
+		Handle:         handleGuestSyncDelimited,
+		AcceptsArgs:    true,
+		SafeWhenFrozen: true,
 	}
 }
 

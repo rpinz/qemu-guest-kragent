@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"encoding/binary"
+	"fmt"
+	"testing"
+)
 
 func TestHandleGuestNetworkGetRoute(t *testing.T) {
 	prev := guestNetworkRoutesProvider
@@ -31,7 +35,8 @@ func TestHandleGuestNetworkGetRoute(t *testing.T) {
 func TestParseIPv4RouteLine(t *testing.T) {
 	t.Parallel()
 
-	line := "eth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0"
+	gateway := binary.NativeEndian.Uint32([]byte{192, 168, 1, 1})
+	line := fmt.Sprintf("eth0\t00000000\t%08X\t0003\t0\t0\t100\t00000000\t0\t0\t0", gateway)
 	route, err := parseIPv4RouteLine(line)
 	if err != nil {
 		t.Fatalf("parseIPv4RouteLine: %v", err)

@@ -10,8 +10,9 @@ var fsfreezeFreezeListFunc = fsfreezeFreezeList
 
 func guestFsfreezeFreezeListCommand() commandDefinition {
 	return commandDefinition{
-		Name:   "guest-fsfreeze-freeze-list",
-		Handle: handleGuestFsfreezeFreezeList,
+		Name:        "guest-fsfreeze-freeze-list",
+		Handle:      handleGuestFsfreezeFreezeList,
+		AcceptsArgs: true,
 	}
 }
 
