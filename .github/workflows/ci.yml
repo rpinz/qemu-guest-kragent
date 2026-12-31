@@ -60,6 +60,8 @@ jobs:
       - name: go test -race
         run: make race
       - name: Coverage gate
+        # shell: bash adds pipefail, so a failed gate isn't masked by tee.
+        shell: bash
         run: make coverage-check | tee -a "$GITHUB_STEP_SUMMARY"
 
   test-32bit:

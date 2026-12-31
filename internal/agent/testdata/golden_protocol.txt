@@ -1,0 +1,67 @@
+ÿ{"return":7,"id":"delimited"}
+{"return":1,"id":1}
+{"return":{}}
+{"return":{},"id":"ping"}
+{"return":{"version":"0.0.1","supported_commands":[{"enabled":true,"name":"guest-sync-delimited","success-response":true},{"enabled":true,"name":"guest-sync","success-response":true},{"enabled":true,"name":"guest-ping","success-response":true},{"enabled":true,"name":"guest-info","success-response":true},{"enabled":true,"name":"guest-get-time","success-response":true},{"enabled":true,"name":"guest-set-time","success-response":true},{"enabled":true,"name":"guest-get-host-name","success-response":true},{"enabled":true,"name":"guest-get-timezone","success-response":true},{"enabled":true,"name":"guest-get-users","success-response":true},{"enabled":true,"name":"guest-get-osinfo","success-response":true},{"enabled":true,"name":"guest-get-fsinfo","success-response":true},{"enabled":true,"name":"guest-get-load","success-response":true},{"enabled":true,"name":"guest-get-cpustats","success-response":true},{"enabled":true,"name":"guest-get-diskstats","success-response":true},{"enabled":true,"name":"guest-get-disks","success-response":true},{"enabled":true,"name":"guest-network-get-interfaces","success-response":true},{"enabled":true,"name":"guest-network-get-route","success-response":true},{"enabled":true,"name":"guest-shutdown","success-response":false},{"enabled":true,"name":"guest-suspend-disk","success-response":false},{"enabled":true,"name":"guest-suspend-ram","success-response":false},{"enabled":true,"name":"guest-suspend-hybrid","success-response":false},{"enabled":true,"name":"guest-file-open","success-response":true},{"enabled":true,"name":"guest-file-close","success-response":true},{"enabled":true,"name":"guest-file-read","success-response":true},{"enabled":true,"name":"guest-file-write","success-response":true},{"enabled":true,"name":"guest-file-seek","success-response":true},{"enabled":true,"name":"guest-file-flush","success-response":true},{"enabled":true,"name":"guest-fsfreeze-freeze","success-response":true},{"enabled":true,"name":"guest-fsfreeze-freeze-list","success-response":true},{"enabled":true,"name":"guest-fsfreeze-thaw","success-response":true},{"enabled":true,"name":"guest-fsfreeze-status","success-response":true},{"enabled":true,"name":"guest-fstrim","success-response":true},{"enabled":true,"name":"guest-exec","success-response":true},{"enabled":true,"name":"guest-exec-status","success-response":true}]},"id":"info"}
+{"error":{"class":"CommandNotFound","desc":"unsupported command: guest-get-devices"},"id":"not-found"}
+{"error":{"class":"GenericError","desc":"invalid character 'b' looking for beginning of object key string"}}
+{"return":{},"id":"after-malformed"}
+{"error":{"class":"GenericError","desc":"invalid request: expected an object"}}
+{"error":{"class":"GenericError","desc":"invalid request: expected string member \"execute\""},"id":"no-execute"}
+{"error":{"class":"GenericError","desc":"unexpected request member \"extra\""},"id":"extra-member"}
+{"error":{"class":"GenericError","desc":"invalid request: expected object member \"arguments\""},"id":"array-args"}
+{"return":{},"id":"after-reset"}
+{"error":{"class":"GenericError","desc":"request exceeds the guest agent size limit"}}
+{"return":{},"id":"after-oversized"}
+{"error":{"class":"GenericError","desc":"missing argument \"path\""},"id":"args:guest-exec"}
+{"error":{"class":"GenericError","desc":"missing argument \"pid\""},"id":"args:guest-exec-status"}
+{"error":{"class":"GenericError","desc":"missing argument \"handle\""},"id":"args:guest-file-close"}
+{"error":{"class":"GenericError","desc":"missing argument \"handle\""},"id":"args:guest-file-flush"}
+{"error":{"class":"GenericError","desc":"missing argument \"path\""},"id":"args:guest-file-open"}
+{"error":{"class":"GenericError","desc":"missing argument \"handle\""},"id":"args:guest-file-read"}
+{"error":{"class":"GenericError","desc":"missing argument \"handle\""},"id":"args:guest-file-seek"}
+{"error":{"class":"GenericError","desc":"missing argument \"handle\""},"id":"args:guest-file-write"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-fsfreeze-freeze"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-fsfreeze-freeze-list"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-fsfreeze-status"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-fsfreeze-thaw"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-fstrim"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-get-cpustats"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-get-disks"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-get-diskstats"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-get-fsinfo"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-get-host-name"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-get-load"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-get-osinfo"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-get-time"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-get-timezone"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-get-users"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-info"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-network-get-interfaces"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-network-get-route"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-ping"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-set-time"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-shutdown"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-suspend-disk"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-suspend-hybrid"}
+{"error":{"class":"GenericError","desc":"unexpected argument \"zz-unexpected\""},"id":"args:guest-suspend-ram"}
+{"error":{"class":"GenericError","desc":"missing argument \"id\""},"id":"args:guest-sync"}
+{"error":{"class":"GenericError","desc":"missing argument \"id\""},"id":"args:guest-sync-delimited"}
+{"return":1,"id":"open"}
+{"return":{"count":5,"eof":false},"id":"write"}
+{"return":{"position":0,"eof":false},"id":"seek"}
+{"return":{"count":5,"buf-b64":"aGVsbG8=","eof":true},"id":"read"}
+{"return":{},"id":"flush"}
+{"return":{},"id":"close"}
+{"error":{"class":"GenericError","desc":"handle '1' has not been found"},"id":"read-closed"}
+{"error":{"class":"GenericError","desc":"failed to open file '{{DIR}}/missing/f' (mode: 'r'): no such file or directory"},"id":"open-missing"}
+{"return":2,"id":"freeze"}
+{"return":"frozen","id":"status-frozen"}
+{"return":{},"id":"ping-frozen"}
+{"error":{"class":"GenericError","desc":"command guest-get-time is disabled while filesystems are frozen"},"id":"time-frozen"}
+{"error":{"class":"GenericError","desc":"command guest-file-open is disabled while filesystems are frozen"},"id":"open-frozen"}
+{"return":{"version":"0.0.1","supported_commands":[{"enabled":true,"name":"guest-sync-delimited","success-response":true},{"enabled":true,"name":"guest-sync","success-response":true},{"enabled":true,"name":"guest-ping","success-response":true},{"enabled":true,"name":"guest-info","success-response":true},{"enabled":false,"name":"guest-get-time","success-response":true},{"enabled":false,"name":"guest-set-time","success-response":true},{"enabled":false,"name":"guest-get-host-name","success-response":true},{"enabled":false,"name":"guest-get-timezone","success-response":true},{"enabled":false,"name":"guest-get-users","success-response":true},{"enabled":false,"name":"guest-get-osinfo","success-response":true},{"enabled":false,"name":"guest-get-fsinfo","success-response":true},{"enabled":false,"name":"guest-get-load","success-response":true},{"enabled":false,"name":"guest-get-cpustats","success-response":true},{"enabled":false,"name":"guest-get-diskstats","success-response":true},{"enabled":false,"name":"guest-get-disks","success-response":true},{"enabled":false,"name":"guest-network-get-interfaces","success-response":true},{"enabled":false,"name":"guest-network-get-route","success-response":true},{"enabled":false,"name":"guest-shutdown","success-response":false},{"enabled":false,"name":"guest-suspend-disk","success-response":false},{"enabled":false,"name":"guest-suspend-ram","success-response":false},{"enabled":false,"name":"guest-suspend-hybrid","success-response":false},{"enabled":false,"name":"guest-file-open","success-response":true},{"enabled":false,"name":"guest-file-close","success-response":true},{"enabled":false,"name":"guest-file-read","success-response":true},{"enabled":false,"name":"guest-file-write","success-response":true},{"enabled":false,"name":"guest-file-seek","success-response":true},{"enabled":false,"name":"guest-file-flush","success-response":true},{"enabled":false,"name":"guest-fsfreeze-freeze","success-response":true},{"enabled":false,"name":"guest-fsfreeze-freeze-list","success-response":true},{"enabled":true,"name":"guest-fsfreeze-thaw","success-response":true},{"enabled":true,"name":"guest-fsfreeze-status","success-response":true},{"enabled":false,"name":"guest-fstrim","success-response":true},{"enabled":false,"name":"guest-exec","success-response":true},{"enabled":false,"name":"guest-exec-status","success-response":true}]},"id":"info-frozen"}
+{"return":2,"id":"thaw"}
+{"return":"thawed","id":"status-thawed"}
+{"error":{"class":"GenericError","desc":"invalid shutdown mode"},"id":"shutdown-bad"}
+{"return":{},"id":"after-shutdown"}
