@@ -16,6 +16,11 @@ type shutdownArgs struct {
 var guestShutdownDelay = 250 * time.Millisecond
 var guestShutdownReboot = unix.Reboot
 
+// LINUX_REBOOT_CMD_HALT exceeds MaxInt32, so convert it at run time to keep
+// its bit pattern on 32-bit targets.
+var rebootCmdHaltBits uint32 = unix.LINUX_REBOOT_CMD_HALT
+var rebootCmdHalt = int(rebootCmdHaltBits)
+
 func guestShutdownCommand() commandDefinition {
 	return commandDefinition{
 		Name:        "guest-shutdown",
@@ -47,7 +52,7 @@ func handleShutdown(raw json.RawMessage) error {
 	case "reboot":
 		rebootCmd = unix.LINUX_REBOOT_CMD_RESTART
 	case "halt":
-		rebootCmd = unix.LINUX_REBOOT_CMD_HALT
+		rebootCmd = rebootCmdHalt
 	default:
 		return errors.New("invalid shutdown mode")
 	}

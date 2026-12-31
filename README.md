@@ -10,9 +10,17 @@ Use this package path in gokrazy instance config:
 
 `github.com/rpinz/qemu-guest-kragent`
 
+To pin a release, use `gok add github.com/rpinz/qemu-guest-kragent@vX.Y.Z`. gokrazy builds packages from Go source, so it doesn't use the release binaries.
+
+## CI and releases
+
+- **CI** (`.github/workflows/ci.yml`) runs on pushes to `main` and on pull requests. It runs `golangci-lint` for linux/amd64, arm64, and arm, and checks `go mod tidy`. It runs `go vet` and `go test -race` on amd64 and arm64 runners, runs the tests on linux/386, and cross-builds static binaries for every gokrazy architecture.
+- **Security** (`.github/workflows/security.yml`) runs on pushes, pull requests, and weekly. `govulncheck` fails the build on reachable vulnerabilities. `gosec` and CodeQL (`security-extended`) upload findings to GitHub code scanning.
+- **Releases** (`.github/workflows/release.yml`) start when you push a `v*` tag. The workflow builds static (`CGO_ENABLED=0`) binaries for linux/amd64, arm64, and arm (`GOARM=6`). It stamps the tag into `guest-info`'s `version` and publishes the binaries to a GitHub release with `SHA256SUMS` and build provenance attestations. Verify a binary with `gh attestation verify qemu-guest-kragent_linux_arm64 --repo rpinz/qemu-guest-kragent`. Use these binaries in non-gokrazy Linux guests, or as a reference build.
+
 ## Current implementation status
 
-- `guest-info` firmware version is `0.0.1`.
+- `guest-info` firmware version is `0.0.1` in source builds; release binaries report their tag.
 - Commands are dispatched through a centralized registry with one handler per `command_guest_*.go` implementation.
 - Runtime now retries device/session failures and can recover from malformed JSON command payloads (up to a per-session limit).
 - `guest-exec` and `guest-exec-status` include bounded I/O capture, bounded input size, process timeout handling, and active process limits.

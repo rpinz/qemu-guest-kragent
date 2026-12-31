@@ -288,7 +288,7 @@ func TestGuestFileFIFODoesNotBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer unix.Close(writer)
+	defer func() { _ = unix.Close(writer) }()
 
 	if _, err := callFile(t, state, "guest-file-read", fmt.Sprintf(`{"handle":%d}`, h)); err == nil {
 		t.Fatal("read from an empty FIFO should report EAGAIN instead of blocking")

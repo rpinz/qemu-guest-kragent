@@ -67,7 +67,7 @@ func readIPv4Routes(path string) ([]guestNetworkRoute, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	out := []guestNetworkRoute{}
 	scanner := bufio.NewScanner(f)
@@ -169,7 +169,7 @@ func readIPv6Routes(path string) ([]guestNetworkRoute, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	out := []guestNetworkRoute{}
 	scanner := bufio.NewScanner(f)

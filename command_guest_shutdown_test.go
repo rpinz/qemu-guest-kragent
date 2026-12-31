@@ -112,7 +112,7 @@ func TestHandleShutdownModeMappings(t *testing.T) {
 	if !got[unix.LINUX_REBOOT_CMD_RESTART] {
 		t.Fatalf("missing restart cmd in %#v", got)
 	}
-	if !got[unix.LINUX_REBOOT_CMD_HALT] {
+	if !got[rebootCmdHalt] {
 		t.Fatalf("missing halt cmd in %#v", got)
 	}
 }
