@@ -26,11 +26,9 @@ test: ## Run unit tests
 race: ## Run unit tests with the race detector and write coverage.out
 	go test -race -shuffle=on -count=1 -covermode=atomic -coverprofile=coverage.out ./...
 
-coverage-check: ## Fail if coverage.out total is below COVERAGE_MIN
+coverage-check: ## Fail if coverage.out, in total or for any non-main package, is below COVERAGE_MIN
 	@test -f coverage.out || $(MAKE) race
-	@total="$$(go tool cover -func=coverage.out | awk '/^total:/ {sub("%","",$$NF); print $$NF}')"; \
-	echo "coverage: $${total}% (minimum $(COVERAGE_MIN)%)"; \
-	awk -v t="$${total}" -v m="$(COVERAGE_MIN)" 'BEGIN { exit !(t >= m) }'
+	@COVERAGE_MIN=$(COVERAGE_MIN) scripts/check-coverage.sh coverage.out
 
 test-386: ## Run unit tests as linux/386 (32-bit int)
 	GOARCH=386 go test -count=1 ./...
