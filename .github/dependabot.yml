@@ -1,10 +1,15 @@
 version: 2
 updates:
+  # "chore:" commits are excluded from release notes (.goreleaser.yaml).
   - package-ecosystem: gomod
     directory: /
     schedule:
       interval: weekly
+    commit-message:
+      prefix: chore
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    commit-message:
+      prefix: chore

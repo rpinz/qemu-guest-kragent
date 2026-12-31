@@ -10,13 +10,22 @@ Use this package path in gokrazy instance config:
 
 `github.com/rpinz/qemu-guest-kragent`
 
-To pin a release, use `gok add github.com/rpinz/qemu-guest-kragent@vX.Y.Z`. gokrazy builds packages from Go source, so it doesn't use the release binaries.
+## Development, CI, and releases
 
-## CI and releases
+`make help` lists the targets. Tool versions are pinned in the `Makefile`, and CI runs the same targets.
 
-- **CI** (`.github/workflows/ci.yml`) runs on pushes to `main` and on pull requests. It runs `golangci-lint` for linux/amd64, arm64, and arm, and checks `go mod tidy`. It runs `go vet` and `go test -race` on amd64 and arm64 runners, runs the tests on linux/386, and cross-builds static binaries for every gokrazy architecture.
-- **Security** (`.github/workflows/security.yml`) runs on pushes, pull requests, and weekly. `govulncheck` fails the build on reachable vulnerabilities. `gosec` and CodeQL (`security-extended`) upload findings to GitHub code scanning.
-- **Releases** (`.github/workflows/release.yml`) start when you push a `v*` tag. The workflow builds static (`CGO_ENABLED=0`) binaries for linux/amd64, arm64, and arm (`GOARM=6`). It stamps the tag into `guest-info`'s `version` and publishes the binaries to a GitHub release with `SHA256SUMS` and build provenance attestations. Verify a binary with `gh attestation verify qemu-guest-kragent_linux_arm64 --repo rpinz/qemu-guest-kragent`. Use these binaries in non-gokrazy Linux guests, or as a reference build.
+- `make ci` runs the local gates: `go mod tidy`, golangci-lint for linux/amd64, arm64, arm, and 386, race tests with a coverage gate (`COVERAGE_MIN`, default 90%), 32-bit tests, govulncheck, actionlint, and shellcheck. golangci-lint includes gosec; `.golangci.yml` explains the excluded rules.
+- `make e2e` builds a gokrazy image from this checkout with `gok`, boots it under `qemu-system-x86_64` with a QGA virtio-serial channel, and drives the agent from the host. It runs sync, ping, info, file I/O, and other commands, and ends with `guest-shutdown`, which must power off the VM. It needs `gok` (`make install-gok`) and QEMU, and uses KVM when available. The test also checks that gokrazy's `GoBuildFlags` can stamp the `guest-info` version: `"GoBuildFlags": ["-ldflags=-X main.firmwareVersion=1.2.3"]`.
+- `make snapshot` builds the release artifacts locally with GoReleaser without publishing them.
+
+GitHub Actions:
+
+- **CI** (`ci.yml`) runs on pull requests and pushes to `main`. It runs lint, race tests on amd64 and arm64 runners (on the `go.mod` Go version and on the latest stable Go), 32-bit tests, the gokrazy QEMU e2e test, and a GoReleaser snapshot build whose assets are checked by `scripts/check-release-assets.sh`.
+- **Security** (`security.yml`) runs on pull requests, pushes, and weekly. It runs govulncheck and CodeQL (`security-extended`).
+- **Release** (`release.yml`) starts when you push a `vX.Y.Z` tag. `scripts/check-release-preconditions.sh` first requires the tagged commit to be on `main` with a passing CI run. GoReleaser then creates a **draft** release containing static binaries for linux/amd64, arm64, and arm (`GOARM=6`) stamped with the version, SPDX SBOMs, and `SHA256SUMS`. The workflow verifies the asset set and adds build provenance attestations.
+- **Post-release** (`post-release.yml`) runs when a maintainer publishes the draft. It downloads the published assets and verifies their checksums, version stamps, and attestations.
+
+gokrazy builds packages from Go source, so it doesn't use the release binaries. To pin a release, use `gok add github.com/rpinz/qemu-guest-kragent@vX.Y.Z`. The binaries are for non-gokrazy Linux guests, or as a verifiable reference build. To verify one by hand, run `gh attestation verify qemu-guest-kragent_linux_arm64 --repo rpinz/qemu-guest-kragent`.
 
 ## Current implementation status
 
