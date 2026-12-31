@@ -10,7 +10,10 @@ GOK_VERSION           ?= v0.0.0-20261219091646-56a452ada30f
 COVERAGE_MIN ?= 90
 LINT_GOARCHES ?= amd64 arm64 arm 386
 
-GOLANGCI_LINT = go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+TOOLS_DIR ?= .tools
+# Installed for the host: `make lint` sets GOARCH for the code under lint, which
+# would cross-compile `go run` tools as well.
+GOLANGCI_LINT = $(TOOLS_DIR)/golangci-lint-$(GOLANGCI_LINT_VERSION)/golangci-lint
 
 .PHONY: help test race coverage-check test-386 lint tidy-check vulncheck actionlint shellcheck e2e install-gok snapshot ci
 
@@ -32,10 +35,13 @@ coverage-check: ## Fail if coverage.out total is below COVERAGE_MIN
 test-386: ## Run unit tests as linux/386 (32-bit int)
 	GOARCH=386 go test -count=1 ./...
 
-lint: ## Run golangci-lint for every GOARCH in LINT_GOARCHES
+$(GOLANGCI_LINT):
+	GOOS= GOARCH= GOBIN="$(abspath $(dir $@))" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+
+lint: $(GOLANGCI_LINT) ## Run golangci-lint for every GOARCH in LINT_GOARCHES
 	@set -e; for arch in $(LINT_GOARCHES); do \
 		echo "golangci-lint GOARCH=$${arch}"; \
-		GOOS=linux GOARCH="$${arch}" $(GOLANGCI_LINT) run ./...; \
+		GOOS=linux GOARCH="$${arch}" "$(GOLANGCI_LINT)" run ./...; \
 	done
 
 tidy-check: ## Fail if go.mod/go.sum are not tidy
