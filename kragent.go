@@ -95,7 +95,7 @@ func runAgentSession(dev string, state *agentState) error {
 	if err != nil {
 		return err
 	}
-	defer pf.Close()
+	defer func() { _ = pf.Close() }()
 
 	bw := bufio.NewWriter(pf)
 	var stream io.Reader = &delimitedReader{bufio.NewReader(guestReadAgentReader(int(pf.Fd())))}
@@ -300,7 +300,8 @@ func readAgentCharDevice(fd int) io.Reader {
 			_ = pw.CloseWithError(fmt.Errorf("EpollCreate1: %w", err))
 			return
 		}
-		defer guestUnixClose(epfd)
+		closeEpfd := guestUnixClose
+		defer func() { _ = closeEpfd(epfd) }()
 
 		// Note that it's important to use edge-triggered epoll here. When the
 		// hypervisor host side of the virtio-serial is not present (or not

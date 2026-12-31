@@ -96,7 +96,7 @@ func runFstrimOnMount(path string, minimum int64) (trimmed, effectiveMinimum int
 	if err != nil {
 		return 0, 0, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	r := fstrimRange{
 		Start:  0,

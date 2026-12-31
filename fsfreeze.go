@@ -75,7 +75,6 @@ func freezeMountPoints(mounts []mountEntry) (int, error) {
 		err = fsfreezeIoctl(f.Fd(), ioctlFIFREEZE)
 		if closeErr := fsfreezeClose(f); closeErr != nil {
 			if err == nil {
-				frozenCount++
 				frozenPaths = append(frozenPaths, mp.fsFile)
 			}
 			return 0, withFreezeRollbackErr(frozenPaths, fmt.Errorf("close mount path for fsfreeze-freeze: %w", closeErr))
@@ -158,7 +157,7 @@ func getMountPoints() ([]mountEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	mounts := make([]mountEntry, 0, 10)
 	scanner := bufio.NewScanner(f)

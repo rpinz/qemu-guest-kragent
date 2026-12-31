@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 )
 
-const firmwareVersion = "0.0.1"
+// firmwareVersion is overridden in release builds via -ldflags "-X main.firmwareVersion=...".
+var firmwareVersion = "0.0.1"
 
 type guestInfo struct {
 	Version           string                 `json:"version"`

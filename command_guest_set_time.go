@@ -61,7 +61,7 @@ func readHardwareClock() (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	rtc, err := unix.IoctlGetRTCTime(int(f.Fd()))
 	if err != nil {
@@ -84,7 +84,7 @@ func writeHardwareClock(now time.Time) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	now = now.UTC()
 	return unix.IoctlSetRTCTime(int(f.Fd()), &unix.RTCTime{
