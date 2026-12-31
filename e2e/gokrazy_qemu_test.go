@@ -156,6 +156,26 @@ func testKernel(t *testing.T, repoRoot, kernel, kernelVersion string) {
 		t.Errorf("guest clock skew %s", skew)
 	}
 
+	var filesystems []struct {
+		Mountpoint string `json:"mountpoint"`
+		Disk       []struct {
+			BusType string `json:"bus-type"`
+			PCI     struct {
+				Slot int `json:"slot"`
+			} `json:"pci-controller"`
+		} `json:"disk"`
+	}
+	c.call(t, "guest-get-fsinfo", nil, &filesystems)
+	rootDiskFound := false
+	for _, fs := range filesystems {
+		if fs.Mountpoint == "/" && len(fs.Disk) > 0 && fs.Disk[0].BusType == "ide" && fs.Disk[0].PCI.Slot > 0 {
+			rootDiskFound = true
+		}
+	}
+	if !rootDiskFound {
+		t.Errorf("guest-get-fsinfo did not identify the backing IDE disk for /: %+v", filesystems)
+	}
+
 	fileRoundTrip(t, c)
 
 	var freeze string

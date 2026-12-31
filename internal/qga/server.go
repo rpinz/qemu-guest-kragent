@@ -110,6 +110,8 @@ func (s *Server) Serve(r io.Reader, w io.Writer) error {
 		}
 		if err := s.Dispatcher.Handle(msg, bw); err != nil {
 			s.logf("command %q failed: %v", msg.Execute, err)
+			// Discard the incomplete reply and clear the writer's sticky error.
+			bw.Reset(w)
 		}
 	}
 }

@@ -2,6 +2,10 @@ package commands
 
 import (
 	"encoding/base64"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -155,10 +159,21 @@ func TestExecRegistryPruneAndCapacity(t *testing.T) {
 func TestExecLifecycleWithCaptureOutput(t *testing.T) {
 	t.Parallel()
 
+	dir := t.TempDir()
+	const name = "qga-test-executable"
+	if err := os.Symlink("/bin/sh", filepath.Join(dir, name)); err != nil {
+		t.Fatal(err)
+	}
+	unusable := t.TempDir()
+	writeTestFile(t, filepath.Join(unusable, name), "not executable")
 	reg := newExecRegistry()
+	if _, err := reg.start(execArgs{Path: "sh", Env: []string{"PATH=" + unusable}}); !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("start with search path missing sh: %v, want not found", err)
+	}
 	ret, err := reg.start(execArgs{
-		Path:          "/bin/sh",
-		Arg:           []string{"-c", "printf beanops"},
+		Path:          name,
+		Arg:           []string{"-c", `printf "%s" "$0"`},
+		Env:           []string{"PATH=" + unusable + ":" + dir},
 		CaptureOutput: captureSeparated,
 	})
 	if err != nil {
@@ -182,8 +197,8 @@ func TestExecLifecycleWithCaptureOutput(t *testing.T) {
 			if err != nil {
 				t.Fatalf("decode out-data: %v", err)
 			}
-			if string(got) != "beanops" {
-				t.Fatalf("output = %q, want %q", got, "beanops")
+			if string(got) != name {
+				t.Fatalf("output = %q, want original argv[0] %q", got, name)
 			}
 			if exitCode, _ := status["exitcode"].(int); exitCode != 0 {
 				t.Fatalf("exitcode = %d, want 0", exitCode)

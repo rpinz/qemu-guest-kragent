@@ -11,7 +11,7 @@ type syncArgs struct {
 	ID int64 `json:"id"`
 }
 
-func sync(delimit bool) Handler {
+func syncHandler(delimit bool) Handler {
 	return func(raw json.RawMessage) (Result, error) {
 		var args syncArgs
 		if err := ParseArgs(raw, &args); err != nil {
@@ -27,8 +27,8 @@ func toyCommands(halts chan<- struct{}) []Command {
 		{Name: "ping", SafeWhenFrozen: true, Handle: func(json.RawMessage) (Result, error) {
 			return Result{Response: struct{}{}}, nil
 		}},
-		{Name: "sync", AcceptsArgs: true, SafeWhenFrozen: true, Handle: sync(false)},
-		{Name: "sync-delimited", AcceptsArgs: true, SafeWhenFrozen: true, Handle: sync(true)},
+		{Name: "sync", AcceptsArgs: true, SafeWhenFrozen: true, Handle: syncHandler(false)},
+		{Name: "sync-delimited", AcceptsArgs: true, SafeWhenFrozen: true, Handle: syncHandler(true)},
 		{Name: "fail", Handle: func(json.RawMessage) (Result, error) {
 			return Result{}, errors.New("boom")
 		}},

@@ -2,7 +2,7 @@ package commands
 
 import (
 	"encoding/json"
-	"log"
+	"path/filepath"
 
 	"github.com/rpinz/qemu-guest-kragent/internal/qga"
 
@@ -10,13 +10,13 @@ import (
 )
 
 type guestFilesystemInfo struct {
-	Name                 string           `json:"name"`
-	Mountpoint           string           `json:"mountpoint"`
-	Type                 string           `json:"type"`
-	UsedBytes            *uint64          `json:"used-bytes,omitempty"`
-	TotalBytes           *uint64          `json:"total-bytes,omitempty"`
-	TotalBytesPrivileged *uint64          `json:"total-bytes-privileged,omitempty"`
-	Disk                 []map[string]any `json:"disk"`
+	Name                 string             `json:"name"`
+	Mountpoint           string             `json:"mountpoint"`
+	Type                 string             `json:"type"`
+	UsedBytes            *uint64            `json:"used-bytes,omitempty"`
+	TotalBytes           *uint64            `json:"total-bytes,omitempty"`
+	TotalBytesPrivileged *uint64            `json:"total-bytes-privileged,omitempty"`
+	Disk                 []guestDiskAddress `json:"disk"`
 }
 
 func (s *Service) guestGetFSInfoCommand() qga.Command {
@@ -41,28 +41,30 @@ func (s *Service) getGuestFilesystemInfo() ([]guestFilesystemInfo, error) {
 	}
 	out := make([]guestFilesystemInfo, 0, len(mounts))
 	for _, mp := range mounts {
+		info := guestFilesystemInfo{
+			Name:       mp.fsSpec,
+			Mountpoint: mp.fsFile,
+			Type:       mp.fsType,
+			Disk:       []guestDiskAddress{},
+		}
+		if path := s.filesystemBlockPath(mp); path != "" {
+			info.Name = filepath.Base(path)
+			info.Disk = s.appendDiskAddresses(info.Disk, path, make(map[string]bool))
+		}
 		var st unix.Statfs_t
-		if err := s.env.Statfs(mp.fsFile, &st); err != nil {
-			log.Printf("guest-get-fsinfo: skipping mount %q: %v", mp.fsFile, err)
-			continue
+		if err := s.env.Statfs(mp.fsFile, &st); err == nil {
+			blockSize := positiveUint64(st.Frsize)
+			if blockSize == 0 {
+				blockSize = positiveUint64(st.Bsize)
+			}
+			usedBytes := (st.Blocks - st.Bfree) * blockSize
+			totalBytes := usedBytes + st.Bavail*blockSize
+			totalBytesPrivileged := st.Blocks * blockSize
+			info.UsedBytes = new(usedBytes)
+			info.TotalBytes = new(totalBytes)
+			info.TotalBytesPrivileged = new(totalBytesPrivileged)
 		}
-		blockSize := positiveUint64(st.Frsize)
-		if blockSize == 0 {
-			blockSize = positiveUint64(st.Bsize)
-		}
-		usedBytes := (st.Blocks - st.Bfree) * blockSize
-		totalBytesPrivileged := st.Blocks * blockSize
-		totalBytes := usedBytes + (st.Bavail * blockSize)
-
-		out = append(out, guestFilesystemInfo{
-			Name:                 mp.fsSpec,
-			Mountpoint:           mp.fsFile,
-			Type:                 mp.fsType,
-			UsedBytes:            new(usedBytes),
-			TotalBytes:           new(totalBytes),
-			TotalBytesPrivileged: new(totalBytesPrivileged),
-			Disk:                 []map[string]any{},
-		})
+		out = append(out, info)
 	}
 	return out, nil
 }

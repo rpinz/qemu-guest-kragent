@@ -11,10 +11,11 @@ import (
 )
 
 type guestDiskInfo struct {
-	Name         string   `json:"name"`
-	Partition    bool     `json:"partition"`
-	Dependencies []string `json:"dependencies,omitempty"`
-	Alias        string   `json:"alias,omitempty"`
+	Name         string            `json:"name"`
+	Partition    bool              `json:"partition"`
+	Dependencies []string          `json:"dependencies,omitempty"`
+	Alias        string            `json:"alias,omitempty"`
+	Address      *guestDiskAddress `json:"address,omitempty"`
 }
 
 func (s *Service) guestGetDisksCommand() qga.Command {
@@ -47,9 +48,18 @@ func (s *Service) getGuestDisks() ([]guestDiskInfo, error) {
 		if err != nil || sizeBytes == 0 {
 			continue
 		}
-		device := "/dev/" + name
 		diskDir := filepath.Join(s.env.Paths.SysBlock, name)
-		out = append(out, guestDiskInfo{Name: device})
+		device := s.diskNodeOrBasename(diskDir)
+		disk := guestDiskInfo{Name: device, Dependencies: s.diskDependencies(diskDir)}
+		if alias, err := s.env.ReadFile(filepath.Join(diskDir, "dm", "name")); err == nil {
+			disk.Alias = strings.TrimSuffix(string(alias), "\n")
+		}
+		if path, err := s.env.EvalSymlinks(diskDir); err == nil && !isVirtualBlockDevice(path) {
+			if address, ok := s.diskAddress(path); ok {
+				disk.Address = new(address)
+			}
+		}
+		out = append(out, disk)
 		children, _ := s.env.ReadDir(diskDir)
 		for _, child := range children {
 			if !child.IsDir() {
@@ -59,7 +69,7 @@ func (s *Service) getGuestDisks() ([]guestDiskInfo, error) {
 				continue
 			}
 			out = append(out, guestDiskInfo{
-				Name:         "/dev/" + child.Name(),
+				Name:         s.diskNodeOrBasename(filepath.Join(diskDir, child.Name())),
 				Partition:    true,
 				Dependencies: []string{device},
 			})
@@ -67,6 +77,23 @@ func (s *Service) getGuestDisks() ([]guestDiskInfo, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+func (s *Service) diskNodeOrBasename(path string) string {
+	if node := s.blockDeviceNode(path); node != "" {
+		return node
+	}
+	return "/dev/" + filepath.Base(path)
+}
+
+func (s *Service) diskDependencies(path string) []string {
+	dir := filepath.Join(path, "slaves")
+	entries, _ := s.env.ReadDir(dir)
+	var deps []string
+	for _, entry := range entries {
+		deps = append(deps, s.diskNodeOrBasename(filepath.Join(dir, entry.Name())))
+	}
+	return deps
 }
 
 func (s *Service) blockDeviceSizeBytes(name string) (uint64, error) {

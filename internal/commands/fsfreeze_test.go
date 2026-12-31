@@ -7,6 +7,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestFreezeMountPointsRollsBackOnFreezeError(t *testing.T) {
@@ -173,135 +175,36 @@ func TestFsfreezeMountProviderErrorPaths(t *testing.T) {
 	}
 }
 
-func TestGetMountPointsParsesAndFilters(t *testing.T) {
+func TestGetMountPointsUsesKernelDeviceIdentity(t *testing.T) {
 	t.Parallel()
 
 	s := newTestService(t, nil)
-
-	dir := t.TempDir()
-	spec := filepath.Join(dir, "devA")
-	if err := os.WriteFile(spec, []byte("x"), 0o644); err != nil {
-		t.Fatalf("WriteFile(spec): %v", err)
-	}
-	dmSpec := filepath.Join(dir, "dm-1")
-	if err := os.WriteFile(dmSpec, []byte("x"), 0o644); err != nil {
-		t.Fatalf("WriteFile(dmSpec): %v", err)
-	}
-
-	symlinkSpec := filepath.Join(dir, "devB")
-	if err := os.Symlink("/dev/dm-0", symlinkSpec); err != nil {
-		t.Fatalf("Symlink: %v", err)
-	}
-	mountsFile := filepath.Join(dir, "mounts")
-	content := strings.Join([]string{
-		spec + " /mnt/a ext4 rw 0 0",
-		spec + " /mnt/dup ext4 rw 0 0",
-		dmSpec + " /mnt/dm ext4 rw 0 0",
-		"/dev/loop1 /mnt/loop ext4 rw 0 0",
-		symlinkSpec + " /mnt/symlink ext4 rw 0 0",
-		"tmpfs /mnt/tmp tmpfs rw 0 0",
-	}, "\n")
-	if err := os.WriteFile(mountsFile, []byte(content), 0o644); err != nil {
-		t.Fatalf("WriteFile(mounts): %v", err)
-	}
-	s.env.Paths.Mounts = mountsFile
-	s.env.Lstat = func(path string) (os.FileInfo, error) {
-		if path == "/dev/loop1" {
-			path = spec
+	writeTestFile(t, s.env.Paths.Mounts, `invalid line
+1 2 8:1 / /mnt/bean\040ops rw shared:5 - ext4 /dev/missing\040alias rw
+2 1 8:1 /sub /mnt/bind rw - ext4 /dev/other-alias rw
+3 1 0:32 / /mnt/nfs rw - nfs server:/source rw
+4 1 0:33 / /mnt/tmp rw - tmpfs tmpfs rw
+5 1 0:34 / /mnt/btrfs rw - btrfs /dev/btrfs rw
+6 1 0:35 /sub /mnt/btrfs-subvol rw - btrfs /dev/btrfs rw
+7 1 0:36 / /mnt/btrfs-missing rw - btrfs /dev/gone rw
+8 1 broken / /mnt/invalid rw - ext4 /dev/other rw
+`)
+	s.env.Stat = func(path string, st *unix.Stat_t) error {
+		if path != "/dev/btrfs" {
+			return os.ErrNotExist
 		}
-		return os.Lstat(path)
+		st.Mode, st.Rdev = unix.S_IFBLK, unix.Mkdev(8, 2)
+		return nil
 	}
-	s.env.Readlink = os.Readlink
 
 	mounts, err := s.getMountPoints()
-	if err != nil {
-		t.Fatalf("getMountPoints: %v", err)
+	if err != nil || len(mounts) != 3 {
+		t.Fatalf("getMountPoints = %#v, %v; want three distinct filesystems", mounts, err)
 	}
-	if len(mounts) != 5 {
-		t.Fatalf("mounts = %#v, want five mounts including bind, loop and device-mapper mounts", mounts)
-	}
-	if mounts[0].fsFile != "/mnt/a" {
-		t.Fatalf("mountpoint = %q, want /mnt/a", mounts[0].fsFile)
-	}
-	if mounts[1].fsFile != "/mnt/dup" {
-		t.Fatalf("mountpoint = %q, want /mnt/dup", mounts[1].fsFile)
-	}
-	if mounts[2].fsFile != "/mnt/dm" || mounts[3].fsFile != "/mnt/loop" || mounts[4].fsFile != "/mnt/symlink" {
-		t.Fatalf("mounts = %#v, want /mnt/dm, /mnt/loop and /mnt/symlink", mounts[2:])
-	}
-}
-
-func TestGetMountPointsSkipsBrokenSpecEntries(t *testing.T) {
-	t.Parallel()
-
-	s := newTestService(t, nil)
-
-	dir := t.TempDir()
-	validSpec := filepath.Join(dir, "valid")
-	if err := os.WriteFile(validSpec, []byte("x"), 0o644); err != nil {
-		t.Fatalf("WriteFile(validSpec): %v", err)
-	}
-	mountsFile := filepath.Join(dir, "mounts")
-	content := strings.Join([]string{
-		filepath.Join(dir, "missing") + " /mnt/missing ext4 rw 0 0",
-		validSpec + " /mnt/ok ext4 rw 0 0",
-	}, "\n")
-	if err := os.WriteFile(mountsFile, []byte(content), 0o644); err != nil {
-		t.Fatalf("WriteFile(mounts): %v", err)
-	}
-	s.env.Paths.Mounts = mountsFile
-	s.env.Lstat = os.Lstat
-	s.env.Readlink = os.Readlink
-
-	mounts, err := s.getMountPoints()
-	if err != nil {
-		t.Fatalf("getMountPoints: %v", err)
-	}
-	if len(mounts) != 1 {
-		t.Fatalf("mounts = %#v, want single valid mount", mounts)
-	}
-	if got, want := mounts[0].fsFile, "/mnt/ok"; got != want {
-		t.Fatalf("mountpoint = %q, want %q", got, want)
-	}
-}
-
-func TestGetMountPointsUnescapesAndSkipsMissingDevice(t *testing.T) {
-	t.Parallel()
-
-	s := newTestService(t, nil)
-
-	dir := t.TempDir()
-	spec := filepath.Join(dir, "spec")
-	if err := os.WriteFile(spec, []byte("x"), 0o644); err != nil {
-		t.Fatalf("WriteFile(spec): %v", err)
-	}
-	mountsFile := filepath.Join(dir, "mounts")
-	content := strings.Join([]string{
-		"/dev/dm-0 /mnt/dm ext4 rw 0 0",
-		spec + " /mnt/bean\\040ops ext4 rw 0 0",
-	}, "\n")
-	if err := os.WriteFile(mountsFile, []byte(content), 0o644); err != nil {
-		t.Fatalf("WriteFile(mounts): %v", err)
-	}
-	s.env.Paths.Mounts = mountsFile
-	// Hermetic: CI hosts with LVM or dm-crypt have a real /dev/dm-0.
-	s.env.Lstat = func(name string) (os.FileInfo, error) {
-		if name == "/dev/dm-0" {
-			return nil, &os.PathError{Op: "lstat", Path: name, Err: syscall.ENOENT}
-		}
-		return os.Lstat(name)
-	}
-	s.env.Readlink = os.Readlink
-
-	mounts, err := s.getMountPoints()
-	if err != nil {
-		t.Fatalf("getMountPoints: %v", err)
-	}
-	if len(mounts) != 1 {
-		t.Fatalf("mounts = %#v, want only the mount whose device exists", mounts)
-	}
-	if got, want := mounts[0].fsFile, "/mnt/bean ops"; got != want {
-		t.Fatalf("mountpoint = %q, want %q", got, want)
+	if mounts[0].fsFile != "/mnt/bean ops" || mounts[0].fsSpec != "/dev/missing alias" ||
+		mounts[0].device != unix.Mkdev(8, 1) || mounts[1].fsFile != "/mnt/btrfs" ||
+		mounts[1].device != unix.Mkdev(8, 2) || mounts[2].fsFile != "/mnt/btrfs-missing" {
+		t.Fatalf("mounts = %#v, want ext4 and btrfs mounts even when their aliases are missing", mounts)
 	}
 }
 

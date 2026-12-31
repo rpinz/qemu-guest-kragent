@@ -36,6 +36,7 @@ func testEnv(t *testing.T) Env {
 		ProcNetRoute:     path("route"),
 		ProcNetIPv6Route: path("ipv6_route"),
 		SysBlock:         path("block"),
+		SysDevBlock:      path("dev-block"),
 		OSRelease:        path("os-release"),
 		PowerState:       path("power-state"),
 		PowerDisk:        path("power-disk"),
@@ -66,7 +67,6 @@ func testEnv(t *testing.T) Env {
 		t.Errorf("unexpected reboot %#x", cmd)
 		return errNotFaked
 	}
-	env.ShutdownDelay = 0
 	return env
 }
 
@@ -121,13 +121,12 @@ func fakeMounts(t *testing.T, env *Env, n int) []string {
 	return paths
 }
 
-// writeMountTable lists each existing path as an ext4 filesystem mounted on
-// itself.
+// writeMountTable lists each path as a distinct ext4 filesystem.
 func writeMountTable(t *testing.T, table string, paths ...string) {
 	t.Helper()
 	var content string
-	for _, path := range paths {
-		content += fmt.Sprintf("%s %s ext4 rw 0 0\n", path, path)
+	for i, path := range paths {
+		content += fmt.Sprintf("%d 1 8:%d / %s rw - ext4 %s rw\n", i+2, i, path, path)
 	}
 	writeTestFile(t, table, content)
 }

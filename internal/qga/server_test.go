@@ -67,6 +67,27 @@ func TestServeWireProtocol(t *testing.T) {
 	}
 }
 
+func TestServeRejectsDuplicateKeysBeforeDispatch(t *testing.T) {
+	t.Parallel()
+
+	input := `{"execute":"ping","execute":"ping"}` +
+		`{"execute":"sync","arguments":{"id":1,"i\u0064":2}}` +
+		`{"execute":"ping","id":[{"x":1,"x":2}]}` +
+		`{"execute":"ping","id":"after"}`
+	lines, err := serve(t, &Server{}, input)
+	if !errors.Is(err, io.EOF) || len(lines) != 4 {
+		t.Fatalf("Serve = %q, %v; want three errors and a reply", lines, err)
+	}
+	for _, line := range lines[:3] {
+		if !strings.Contains(line, `"class":"GenericError"`) || !strings.Contains(line, "duplicate") {
+			t.Errorf("duplicate key reply = %s", line)
+		}
+	}
+	if lines[3] != `{"return":{},"id":"after"}` {
+		t.Fatalf("next reply = %s", lines[3])
+	}
+}
+
 func TestServeRecoversFromMalformedJSON(t *testing.T) {
 	t.Parallel()
 
@@ -156,24 +177,29 @@ func TestServeRejectsOversizedRequests(t *testing.T) {
 	}
 }
 
-func TestServeContinuesAfterCommandFailure(t *testing.T) {
+func TestServeResyncsAfterReplyWriteFailure(t *testing.T) {
 	t.Parallel()
 
-	var logs []string
-	srv := &Server{
-		Dispatcher: toyDispatcher(nil),
-		Debug:      true,
-		Logf:       func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) },
-	}
-	// Replies go to a writer that fails, so every command fails to answer.
-	err := srv.Serve(strings.NewReader(`{"execute":"ping"}{"execute":"ping"}`), failingWriter{errors.New("gone")})
+	out := &failFirstReply{}
+	srv := &Server{Dispatcher: toyDispatcher(nil), Logf: t.Logf}
+	err := srv.Serve(strings.NewReader(`{"execute":"ping"}`+"\xff"+
+		`{"execute":"sync-delimited","arguments":{"id":17}}{"execute":"ping"}`), out)
 	if !errors.Is(err, io.EOF) {
 		t.Fatalf("Serve = %v, want EOF", err)
 	}
-	joined := strings.Join(logs, "\n")
-	if strings.Count(joined, "request: ping") != 2 || strings.Count(joined, `command "ping" failed`) != 2 {
-		t.Fatalf("logs = %q, want each request and its failure", logs)
+	if got, want := out.String(), "{\xff{\"return\":17}\r\n{\"return\":{}}\r\n"; got != want {
+		t.Fatalf("replies = %q, want %q", got, want)
 	}
+}
+
+type failFirstReply struct{ strings.Builder }
+
+func (w *failFirstReply) Write(p []byte) (int, error) {
+	if w.Len() == 0 {
+		n, _ := w.Builder.Write(p[:1])
+		return n, io.ErrClosedPipe
+	}
+	return w.Builder.Write(p)
 }
 
 func TestServeErrorReplyWriteFailures(t *testing.T) {

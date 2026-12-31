@@ -3,8 +3,7 @@ package commands
 import (
 	"encoding/json"
 	"errors"
-	"log"
-	"time"
+	"fmt"
 
 	"github.com/rpinz/qemu-guest-kragent/internal/qga"
 
@@ -57,12 +56,8 @@ func (s *Service) handleShutdown(raw json.RawMessage) error {
 		return errors.New("invalid shutdown mode")
 	}
 
-	delay, reboot := s.env.ShutdownDelay, s.env.Reboot
-	go func() {
-		time.Sleep(delay)
-		if err := reboot(rebootCmd); err != nil {
-			log.Printf("guest-shutdown %s: %v", mode, err)
-		}
-	}()
+	if err := s.env.Reboot(rebootCmd); err != nil {
+		return fmt.Errorf("guest-shutdown %s: %w", mode, err)
+	}
 	return nil
 }

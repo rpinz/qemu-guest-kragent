@@ -2,6 +2,7 @@ package qga
 
 import (
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"reflect"
@@ -15,7 +16,10 @@ import (
 func ParseArgs(raw json.RawMessage, out any) error {
 	var fields map[string]json.RawMessage
 	if len(raw) != 0 {
-		if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		if err := jsonv2.Unmarshal(raw, &fields); err != nil {
+			return fmt.Errorf("invalid arguments: %w", err)
+		}
+		if fields == nil {
 			return errors.New("invalid arguments: expected an object")
 		}
 	}

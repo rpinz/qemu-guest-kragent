@@ -99,10 +99,12 @@ Not implemented command groups include:
 
 ## Behavioral notes
 
-- `guest-shutdown` intentionally does not send a success response body.
+- `guest-shutdown` sends no reply on success and reports errors returned by the kernel reboot syscall.
 - `guest-info` returns `supported_commands` metadata, including each command's `success-response` behavior.
 - `guest-sync` and `guest-sync-delimited` accept an incoming `0xFF` parser reset; the latter also prefixes its reply with `0xFF`. QMP request IDs are echoed separately from the sync cookie.
 - While filesystems are frozen, only sync, ping, info, freeze status, and thaw are enabled.
+- Like upstream Linux QGA, the agent ignores `SIGINT` and `SIGTERM` while filesystems are frozen so the host can still thaw them. Send the stop signal again after thawing.
+- `guest-get-fsinfo` reports backing disk addresses from Linux sysfs when available. If capacity cannot be read, the mount is still listed without its capacity fields.
 - `guest-suspend-*` commands use only the kernel interface; they don't run `systemctl` or pm-utils. Disk and RAM write `disk` or `mem` to `/sys/power/state`. Hybrid sets `/sys/power/disk` to `suspend`, writes `disk`, then restores the previous hibernation mode. A mode is supported only if the kernel lists it, and an unsupported mode returns an error without writing anything. Like `guest-shutdown`, they send no reply on success. The agent waits for the kernel write, so failures are reported. Hibernation needs a swap/resume device, which gokrazy doesn't configure by default. Before RAM or hybrid suspend, the host should confirm `wakeup-suspend-support` via `query-current-machine`, and should send `guest-sync` after resume. The suspend commands are disabled while filesystems are frozen.
 - `guest-file-*` commands accept absolute guest paths and are governed only by the agent's Linux permissions. `guest-file-open` supports the POSIX `fopen` modes (`r`, `w`, `a`, their `+` variants, and the `b` spellings; default `r`) and creates new files with mode `0666`, regardless of umask. Files are opened non-blocking, so FIFOs and devices report `EAGAIN` instead of stalling the agent.
 - File handles are opaque integers that are never reused. Up to 128 can be open at once. They remain valid across transport reconnects and `0xFF` resets until `guest-file-close` or agent exit. The commands are disabled while filesystems are frozen.

@@ -165,7 +165,7 @@ func TestReaderStopsWhenNobodyReads(t *testing.T) {
 	env := fakeEpoll([]func() (int, error){ready}, []func([]byte) (int, error){data("x")})
 	env.Close = func(int) error { close(done); return nil }
 	r := env.reader(1)
-	r.(*io.PipeReader).Close()
+	_ = r.Close()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):

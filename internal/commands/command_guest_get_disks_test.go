@@ -14,9 +14,21 @@ func TestHandleGuestGetDisks(t *testing.T) {
 		t.Fatal("expected missing /sys/block error")
 	}
 
-	writeTestFile(t, filepath.Join(sysBlock, "sda", "size"), "8\n")
-	writeTestFile(t, filepath.Join(sysBlock, "sda", "sda1", "partition"), "1\n")
-	writeTestFile(t, filepath.Join(sysBlock, "sda", "queue", "rotational"), "0\n")
+	sys := filepath.Dir(sysBlock)
+	controller := filepath.Join(sys, "devices", "pci0000:00", "0000:00:06.0")
+	physical := filepath.Join(controller, "virtio0", "block", "sda")
+	mapper := filepath.Join(sys, "devices", "virtual", "block", "dm-0")
+	writeTestFile(t, filepath.Join(physical, "size"), "8\n")
+	writeTestFile(t, filepath.Join(physical, "uevent"), "DEVNAME=sda\n")
+	writeTestFile(t, filepath.Join(physical, "sda1", "partition"), "1\n")
+	writeTestFile(t, filepath.Join(physical, "sda1", "uevent"), "DEVNAME=sda1\n")
+	writeTestFile(t, filepath.Join(physical, "queue", "rotational"), "0\n")
+	writeTestFile(t, filepath.Join(mapper, "size"), "8\n")
+	writeTestFile(t, filepath.Join(mapper, "dm", "name"), "crypt-data\n")
+	symlinkForFSInfo(t, "/sys/bus/pci/drivers/virtio-pci", filepath.Join(controller, "driver"))
+	symlinkForFSInfo(t, physical, filepath.Join(sysBlock, "sda"))
+	symlinkForFSInfo(t, mapper, filepath.Join(sysBlock, "dm-0"))
+	symlinkForFSInfo(t, filepath.Join(physical, "sda1"), filepath.Join(mapper, "slaves", "sda1"))
 	writeTestFile(t, filepath.Join(sysBlock, "sdb", "size"), "0\n")
 	writeTestFile(t, filepath.Join(sysBlock, "sr0", "size"), "not-a-number\n")
 
@@ -28,10 +40,21 @@ func TestHandleGuestGetDisks(t *testing.T) {
 	if !ok {
 		t.Fatalf("response type = %T, want []guestDiskInfo", result.Response)
 	}
-	if len(disks) != 2 || disks[0].Name != "/dev/sda" || disks[0].Partition ||
-		disks[1].Name != "/dev/sda1" || !disks[1].Partition ||
-		len(disks[1].Dependencies) != 1 || disks[1].Dependencies[0] != "/dev/sda" {
-		t.Fatalf("disks = %#v, want /dev/sda and its partition /dev/sda1", disks)
+	if len(disks) != 3 {
+		t.Fatalf("disks = %#v, want mapper, physical disk and partition", disks)
+	}
+	dm, disk, partition := disks[0], disks[1], disks[2]
+	if dm.Name != "/dev/dm-0" || dm.Partition || dm.Alias != "crypt-data" || dm.Address != nil ||
+		len(dm.Dependencies) != 1 || dm.Dependencies[0] != "/dev/sda1" {
+		t.Fatalf("device mapper topology = %#v", dm)
+	}
+	want := guestDiskAddress{PCIController: guestPCIAddress{Slot: 6}, BusType: "virtio", Dev: "/dev/sda"}
+	if disk.Name != "/dev/sda" || disk.Partition || disk.Address == nil || *disk.Address != want {
+		t.Fatalf("physical disk = %#v; address = %+v, want %+v", disk, disk.Address, want)
+	}
+	if partition.Name != "/dev/sda1" || !partition.Partition ||
+		len(partition.Dependencies) != 1 || partition.Dependencies[0] != "/dev/sda" {
+		t.Fatalf("partition = %#v", partition)
 	}
 
 	if got, err := s.blockDeviceSizeBytes("sda"); err != nil || got != 4096 {
