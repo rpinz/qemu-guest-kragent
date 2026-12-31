@@ -1,0 +1,99 @@
+package commands
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+func TestHandleShutdownRejectsInvalidMode(t *testing.T) {
+	t.Parallel()
+
+	s := newTestService(t, nil)
+	err := s.handleShutdown(json.RawMessage(`{"mode":"nope"}`))
+	if err == nil {
+		t.Fatal("expected invalid shutdown mode error")
+	}
+}
+
+func TestHandleShutdownCallsReboot(t *testing.T) {
+	t.Parallel()
+
+	s := newTestService(t, nil)
+	call := make(chan int, 1)
+	s.env.Reboot = func(cmd int) error {
+		call <- cmd
+		return nil
+	}
+
+	if err := s.handleShutdown(json.RawMessage(`{"mode":"powerdown"}`)); err != nil {
+		t.Fatalf("handleShutdown: %v", err)
+	}
+	cmd := <-call
+	if cmd != unix.LINUX_REBOOT_CMD_POWER_OFF {
+		t.Fatalf("reboot cmd = %d, want power off", cmd)
+	}
+}
+
+func TestHandleShutdownDoesNotWaitForReboot(t *testing.T) {
+	t.Parallel()
+
+	s := newTestService(t, nil)
+	release := make(chan struct{})
+	defer close(release)
+	s.env.Reboot = func(int) error {
+		<-release
+		return nil
+	}
+	result := make(chan error, 1)
+	go func() { result <- s.handleShutdown(json.RawMessage(`{"mode":"reboot"}`)) }()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("shutdown request blocked waiting for reboot")
+	}
+}
+
+func TestHandleGuestShutdownSuccessResponseIsEmptyCommandResult(t *testing.T) {
+	t.Parallel()
+
+	s := newTestService(t, nil)
+	s.env.Reboot = func(int) error { return nil }
+
+	result, err := s.handleGuestShutdown(json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("handleGuestShutdown: %v", err)
+	}
+	if result.Response != nil {
+		t.Fatalf("response = %#v, want nil", result.Response)
+	}
+}
+
+func TestHandleShutdownModeMappings(t *testing.T) {
+	t.Parallel()
+
+	s := newTestService(t, nil)
+	call := make(chan int, 2)
+	s.env.Reboot = func(cmd int) error {
+		call <- cmd
+		return nil
+	}
+	if err := s.handleShutdown(json.RawMessage(`{"mode":"reboot"}`)); err != nil {
+		t.Fatalf("handleShutdown reboot: %v", err)
+	}
+	if err := s.handleShutdown(json.RawMessage(`{"mode":"halt"}`)); err != nil {
+		t.Fatalf("handleShutdown halt: %v", err)
+	}
+	got := map[int]bool{<-call: true, <-call: true}
+	if !got[unix.LINUX_REBOOT_CMD_RESTART] {
+		t.Fatalf("missing restart cmd in %#v", got)
+	}
+	if !got[rebootCmdHalt] {
+		t.Fatalf("missing halt cmd in %#v", got)
+	}
+}
