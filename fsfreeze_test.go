@@ -297,7 +297,7 @@ func TestGetMountPointsSkipsBrokenSpecEntries(t *testing.T) {
 	}
 }
 
-func TestGetMountPointsUnescapesAndSkipsDirectDM(t *testing.T) {
+func TestGetMountPointsUnescapesAndSkipsMissingDevice(t *testing.T) {
 	prevPath := fsfreezeMountsPath
 	prevLstat := fsfreezeLstat
 	prevReadlink := fsfreezeReadlink
@@ -321,7 +321,13 @@ func TestGetMountPointsUnescapesAndSkipsDirectDM(t *testing.T) {
 		t.Fatalf("WriteFile(mounts): %v", err)
 	}
 	fsfreezeMountsPath = mountsFile
-	fsfreezeLstat = os.Lstat
+	// Hermetic: CI hosts with LVM or dm-crypt have a real /dev/dm-0.
+	fsfreezeLstat = func(name string) (os.FileInfo, error) {
+		if name == "/dev/dm-0" {
+			return nil, &os.PathError{Op: "lstat", Path: name, Err: syscall.ENOENT}
+		}
+		return os.Lstat(name)
+	}
 	fsfreezeReadlink = os.Readlink
 
 	mounts, err := getMountPoints()
@@ -329,7 +335,7 @@ func TestGetMountPointsUnescapesAndSkipsDirectDM(t *testing.T) {
 		t.Fatalf("getMountPoints: %v", err)
 	}
 	if len(mounts) != 1 {
-		t.Fatalf("mounts = %#v, want single non-dm mount", mounts)
+		t.Fatalf("mounts = %#v, want only the mount whose device exists", mounts)
 	}
 	if got, want := mounts[0].fsFile, "/mnt/bean ops"; got != want {
 		t.Fatalf("mountpoint = %q, want %q", got, want)
