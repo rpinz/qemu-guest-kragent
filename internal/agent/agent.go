@@ -1,10 +1,14 @@
 package agent
 
 import (
+	"context"
 	"flag"
 	"io"
 	"log"
 	"os"
+	"os/signal"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/rpinz/qemu-guest-kragent/internal/commands"
@@ -25,7 +29,8 @@ type Env struct {
 	Commands   commands.Env
 	Sleep      func(time.Duration)
 	// RetryDelay separates device discovery attempts and session restarts.
-	RetryDelay time.Duration
+	RetryDelay  time.Duration
+	stopSignals <-chan os.Signal
 
 	// exitOnSessionError makes serve return the first session error instead
 	// of reconnecting, so tests can observe it.
@@ -39,7 +44,6 @@ func DefaultEnv() Env {
 		FindDevice: t.FindDevice,
 		OpenDevice: func(path string) (io.ReadWriteCloser, error) { return t.Open(path) },
 		Commands:   commands.DefaultEnv(),
-		Sleep:      time.Sleep,
 		RetryDelay: 5 * time.Second,
 	}
 }
@@ -52,7 +56,7 @@ type Config struct {
 	Debug           bool
 }
 
-// Main runs the agent with the process's flags. It returns only on a fatal error.
+// Main runs the agent with the process's flags until it is stopped.
 func Main() {
 	if err := run(os.Args[0], os.Args[1:], DefaultEnv()); err != nil {
 		log.Fatal(err)
@@ -63,6 +67,12 @@ func run(name string, args []string, env Env) error {
 	flags := flag.NewFlagSet(name, flag.ExitOnError)
 	debug := flags.Bool("debug", false, "print debug messages")
 	_ = flags.Parse(args) // ExitOnError: Parse exits instead of returning an error.
+	if env.stopSignals == nil {
+		stopSignals := make(chan os.Signal, 1)
+		signal.Notify(stopSignals, os.Interrupt, syscall.SIGTERM)
+		defer signal.Stop(stopSignals)
+		env.stopSignals = stopSignals
+	}
 	return serve(env, Config{Version: firmwareVersion, Debug: *debug})
 }
 
@@ -83,37 +93,85 @@ func serve(env Env, cfg Config) error {
 	log.Printf("qemu-guest-kragent starting")
 	srv, svc := newServer(env, cfg)
 	defer svc.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if env.stopSignals != nil {
+		go watchStopSignals(ctx, cancel, env.stopSignals, srv.Dispatcher)
+	}
 
-	for {
-		dev := waitForDevice(env)
+	for ctx.Err() == nil {
+		dev, err := waitForDevice(ctx, env)
+		if err != nil {
+			break
+		}
 		log.Printf("found guest agent device at %v", dev)
-		if err := session(env, srv, dev); err != nil {
+		err = session(ctx, env, srv, dev)
+		if ctx.Err() != nil {
+			break
+		}
+		if err != nil {
 			log.Printf("guest agent session error: %v", err)
 			if env.exitOnSessionError {
 				return err
 			}
-			env.Sleep(env.RetryDelay)
+			retrySleep(ctx, env)
+		}
+	}
+	return nil
+}
+
+func watchStopSignals(ctx context.Context, stop context.CancelFunc, signals <-chan os.Signal, dispatcher *qga.Dispatcher) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case _, ok := <-signals:
+			if !ok {
+				return
+			}
+			// Like qemu-ga, stay available for guest-fsfreeze-thaw.
+			if dispatcher.StopIfThawed() {
+				stop()
+				return
+			}
 		}
 	}
 }
 
-func waitForDevice(env Env) string {
-	for {
+func retrySleep(ctx context.Context, env Env) {
+	if env.Sleep != nil {
+		env.Sleep(env.RetryDelay)
+		return
+	}
+	timer := time.NewTimer(env.RetryDelay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+}
+
+func waitForDevice(ctx context.Context, env Env) (string, error) {
+	for ctx.Err() == nil {
 		dev, err := env.FindDevice()
 		if err == nil {
-			return dev
+			return dev, nil
 		}
 		log.Printf("error finding guest agent device: %v", err)
 		log.Printf("retrying device discovery in %s", env.RetryDelay)
-		env.Sleep(env.RetryDelay)
+		retrySleep(ctx, env)
 	}
+	return "", ctx.Err()
 }
 
-func session(env Env, srv *qga.Server, dev string) error {
+func session(ctx context.Context, env Env, srv *qga.Server, dev string) error {
 	d, err := env.OpenDevice(dev)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = d.Close() }()
+	closeDevice := sync.OnceFunc(func() { _ = d.Close() })
+	defer closeDevice()
+	stop := context.AfterFunc(ctx, closeDevice)
+	defer stop()
 	return srv.Serve(d, d)
 }

@@ -23,6 +23,7 @@ func TestParseArgs(t *testing.T) {
 	}
 	for _, raw := range []string{
 		``, `[]`, `null`, `{}`, `{"path":null}`, `{"path":1}`, `{"path":"/x","Path":"/y"}`,
+		`{"path":"/x","p\u0061th":"/y"}`,
 		`{"path":"/x","names":[null]}`, `{"path":"/x","names":"a"}`, `{"path":"/x","names":[1]}`,
 	} {
 		if err := ParseArgs(json.RawMessage(raw), &args{}); err == nil {

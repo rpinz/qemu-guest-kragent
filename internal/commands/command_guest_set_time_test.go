@@ -49,19 +49,12 @@ func TestHandleGuestSetTimeUsesRTCWhenMissing(t *testing.T) {
 
 	s := newTestService(t, nil)
 
-	now := time.Unix(88, 99).UTC()
 	rtcTime := time.Unix(77, 66000).UTC()
-	s.env.Now = func() time.Time { return now }
 	s.env.ReadRTC = func() (int64, error) { return rtcTime.UnixNano(), nil }
 
 	var calledWith int64
 	s.env.Settimeofday = func(tv *unix.Timeval) error {
 		calledWith = tv.Nano()
-		return nil
-	}
-	var writtenRTC time.Time
-	s.env.WriteRTC = func(got time.Time) error {
-		writtenRTC = got
 		return nil
 	}
 
@@ -71,9 +64,6 @@ func TestHandleGuestSetTimeUsesRTCWhenMissing(t *testing.T) {
 	}
 	if got, want := calledWith, rtcTime.UnixNano(); got != want {
 		t.Fatalf("set time argument = %d, want %d", got, want)
-	}
-	if !writtenRTC.Equal(now) {
-		t.Fatalf("RTC time = %v, want %v", writtenRTC, now)
 	}
 }
 
@@ -167,5 +157,29 @@ func TestSetRealtimeClock(t *testing.T) {
 	}
 	if got.Sec != 2 || got.Usec != 500000 {
 		t.Fatalf("timeval = %+v, want sec=2 usec=500000", got)
+	}
+}
+
+func TestSetRealtimeClockValidatesRangeBeforeSyscall(t *testing.T) {
+	t.Parallel()
+
+	s := newTestService(t, nil)
+	for _, nanos := range []int64{-1, time.Date(2070, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano(), math.MaxInt64} {
+		if err := s.setRealtimeClock(nanos); err == nil {
+			t.Errorf("setRealtimeClock(%d) accepted out-of-range time", nanos)
+		}
+	}
+	if strconv.IntSize == 32 {
+		if err := s.setRealtimeClock((int64(math.MaxInt32) + 1) * int64(time.Second)); err == nil {
+			t.Error("setRealtimeClock accepted seconds that overflow the 32-bit time ABI")
+		}
+	}
+	var got unix.Timeval
+	s.env.Settimeofday = func(tv *unix.Timeval) error { got = *tv; return nil }
+	if err := s.setRealtimeClock(int64(math.MaxInt32)*int64(time.Second) + 999_999_999); err != nil {
+		t.Fatal(err)
+	}
+	if got.Sec != math.MaxInt32 || got.Usec != 999999 {
+		t.Fatalf("timeval = %+v, want last microsecond before the 32-bit limit", got)
 	}
 }

@@ -29,7 +29,7 @@ func TestDispatch(t *testing.T) {
 	}
 
 	frozen = true
-	if _, err := d.Dispatch(Message{Execute: "fail"}); err == nil || !strings.Contains(err.Error(), "frozen") {
+	if _, err := d.Dispatch(Message{Execute: "fail"}); !errors.As(err, new(CommandNotFoundError)) || !strings.Contains(err.Error(), "frozen") {
 		t.Fatalf("unsafe command while frozen = %v, want a frozen error", err)
 	}
 	if _, err := d.Dispatch(Message{Execute: "ping"}); err != nil {

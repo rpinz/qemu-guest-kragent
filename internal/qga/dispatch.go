@@ -4,24 +4,44 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"io"
+	"sync"
 )
 
 // Dispatcher routes requests to a Registry's commands.
 type Dispatcher struct {
 	Registry *Registry
 	// Frozen reports whether filesystems are frozen. Nil means never frozen.
-	Frozen func() bool
+	Frozen  func() bool
+	mu      sync.Mutex
+	stopped bool
+}
+
+// StopIfThawed prevents further commands, unless the agent must remain
+// available to service a thaw. It serializes with any in-flight command.
+func (d *Dispatcher) StopIfThawed() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.Frozen != nil && d.Frozen() {
+		return false
+	}
+	d.stopped = true
+	return true
 }
 
 // Dispatch validates and runs one request.
 func (d *Dispatcher) Dispatch(msg Message) (Result, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stopped {
+		return Result{}, io.ErrClosedPipe
+	}
 	c, ok := d.Registry.Lookup(msg.Execute)
 	if !ok {
-		return Result{}, CommandNotFoundError{msg.Execute}
+		return Result{}, CommandNotFoundError{Name: msg.Execute}
 	}
 	if d.Frozen != nil && d.Frozen() && !c.SafeWhenFrozen {
-		return Result{}, fmt.Errorf("command %s is disabled while filesystems are frozen", msg.Execute)
+		return Result{}, CommandNotFoundError{Name: msg.Execute, Disabled: true}
 	}
 	if !c.AcceptsArgs {
 		if err := ParseArgs(msg.Arguments, &struct{}{}); err != nil {

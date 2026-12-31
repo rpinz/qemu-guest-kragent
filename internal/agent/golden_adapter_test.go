@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -37,7 +38,7 @@ func runGoldenTranscript(t *testing.T, input string, f goldenFakes) string {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		fmt.Fprintf(&mounts, "%s %s ext4 rw 0 0\n", path, path)
+		fmt.Fprintf(&mounts, "%d 1 8:%d / %s rw - ext4 %s rw\n", i+2, i, path, path)
 	}
 	env.Commands.Paths.Mounts = filepath.Join(dir, "mounts")
 	if err := os.WriteFile(env.Commands.Paths.Mounts, []byte(mounts.String()), 0o600); err != nil {
@@ -68,7 +69,7 @@ func runGoldenTranscript(t *testing.T, input string, f goldenFakes) string {
 
 	srv, svc := newServer(env, Config{Version: firmwareVersion, MaxRequestBytes: f.maxRequestBytes})
 	t.Cleanup(svc.Close)
-	if err := session(env, srv, "golden"); !errors.Is(err, io.EOF) {
+	if err := session(context.Background(), env, srv, "golden"); !errors.Is(err, io.EOF) {
 		t.Fatalf("session ended with %v, want EOF", err)
 	}
 	return out.String()
@@ -79,7 +80,6 @@ func runGoldenTranscript(t *testing.T, input string, f goldenFakes) string {
 func testEnv(t *testing.T) Env {
 	t.Helper()
 	ce := commands.DefaultEnv()
-	ce.ShutdownDelay = 0
 	ce.Reboot = func(int) error { t.Error("unexpected reboot"); return nil }
 	ce.Settimeofday = func(*unix.Timeval) error { t.Error("unexpected settimeofday"); return nil }
 	ce.WriteFile = func(path, _ string) error { t.Errorf("unexpected sysfs write to %s", path); return nil }

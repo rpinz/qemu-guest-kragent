@@ -84,7 +84,7 @@ func (e Env) FindDevice() (string, error) {
 // Device is an open guest agent port.
 type Device struct {
 	f *os.File
-	r io.Reader
+	r *io.PipeReader
 }
 
 // Open opens the port at path for reading and writing.
@@ -98,7 +98,10 @@ func (e Env) Open(path string) (*Device, error) {
 
 func (d *Device) Read(p []byte) (int, error)  { return d.r.Read(p) }
 func (d *Device) Write(p []byte) (int, error) { return d.f.Write(p) }
-func (d *Device) Close() error                { return d.f.Close() }
+func (d *Device) Close() error {
+	_ = d.r.Close()
+	return d.f.Close()
+}
 
 // reader streams fd through edge-triggered epoll.
 //
@@ -108,7 +111,7 @@ func (d *Device) Close() error                { return d.f.Close() }
 // which wastes CPU and delays replies. Here we block in epoll_wait, read to
 // exhaustion on each edge (a HUP read returns 0 bytes), and block again until
 // the state changes, usually back to plain readable.
-func (e Env) reader(fd int) io.Reader {
+func (e Env) reader(fd int) *io.PipeReader {
 	pr, pw := io.Pipe()
 	if err := e.SetNonblock(fd, false); err != nil {
 		_ = pw.CloseWithError(err)

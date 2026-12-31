@@ -2,8 +2,8 @@ package commands
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
-	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -37,25 +37,16 @@ func TestHandleShutdownCallsReboot(t *testing.T) {
 	}
 }
 
-func TestHandleShutdownDoesNotWaitForReboot(t *testing.T) {
+func TestHandleShutdownReturnsRebootFailureOnWire(t *testing.T) {
 	t.Parallel()
 
 	s := newTestService(t, nil)
-	release := make(chan struct{})
-	defer close(release)
-	s.env.Reboot = func(int) error {
-		<-release
-		return nil
-	}
-	result := make(chan error, 1)
-	go func() { result <- s.handleShutdown(json.RawMessage(`{"mode":"reboot"}`)) }()
-	select {
-	case err := <-result:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("shutdown request blocked waiting for reboot")
+	s.env.Reboot = func(int) error { return unix.EPERM }
+	lines := serveLines(t, s, `{"execute":"guest-shutdown","id":42}{"execute":"guest-ping"}`)
+	if len(lines) != 2 || !strings.Contains(lines[0], `"class":"GenericError"`) ||
+		!strings.Contains(lines[0], "operation not permitted") || !strings.Contains(lines[0], `"id":42`) ||
+		lines[1] != `{"return":{}}` {
+		t.Fatalf("shutdown failure replies = %q, want reboot error and ping reply", lines)
 	}
 }
 

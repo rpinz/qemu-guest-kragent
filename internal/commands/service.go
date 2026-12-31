@@ -3,6 +3,7 @@ package commands
 import (
 	"net"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/umegbewe/go-utmp"
@@ -20,6 +21,7 @@ type Paths struct {
 	ProcNetRoute     string
 	ProcNetIPv6Route string
 	SysBlock         string
+	SysDevBlock      string
 	OSRelease        string
 	PowerState       string
 	PowerDisk        string
@@ -31,14 +33,15 @@ type Paths struct {
 type Env struct {
 	Paths Paths
 
-	ReadFile  func(name string) ([]byte, error)
-	ReadDir   func(name string) ([]os.DirEntry, error)
-	WriteFile func(path, value string) error // sysfs writes; no create or truncate
-	Open      func(name string) (*os.File, error)
-	CloseFile func(f *os.File) error
-	Lstat     func(name string) (os.FileInfo, error)
-	Readlink  func(name string) (string, error)
-	Statfs    func(path string, st *unix.Statfs_t) error
+	ReadFile     func(name string) ([]byte, error)
+	ReadDir      func(name string) ([]os.DirEntry, error)
+	WriteFile    func(path, value string) error // sysfs writes; no create or truncate
+	Open         func(name string) (*os.File, error)
+	CloseFile    func(f *os.File) error
+	Readlink     func(name string) (string, error)
+	EvalSymlinks func(name string) (string, error)
+	Stat         func(path string, st *unix.Stat_t) error
+	Statfs       func(path string, st *unix.Statfs_t) error
 
 	// FreezeIoctl issues FIFREEZE or FITHAW on fd.
 	FreezeIoctl func(fd, request uintptr) error
@@ -57,23 +60,21 @@ type Env struct {
 	Interfaces     func() ([]net.Interface, error)
 	InterfaceAddrs func(iface net.Interface) ([]net.Addr, error)
 
-	// Reboot runs after ShutdownDelay, so the host can read the agent's
-	// state before the guest goes down.
-	Reboot        func(cmd int) error
-	ShutdownDelay time.Duration
+	Reboot func(cmd int) error
 }
 
 // DefaultEnv uses the real system.
 func DefaultEnv() Env {
 	return Env{
 		Paths: Paths{
-			Mounts:           "/proc/self/mounts",
+			Mounts:           "/proc/self/mountinfo",
 			ProcStat:         "/proc/stat",
 			ProcDiskstats:    "/proc/diskstats",
 			ProcLoadavg:      "/proc/loadavg",
 			ProcNetRoute:     "/proc/net/route",
 			ProcNetIPv6Route: "/proc/net/ipv6_route",
 			SysBlock:         "/sys/block",
+			SysDevBlock:      "/sys/dev/block",
 			OSRelease:        "/etc/os-release",
 			PowerState:       "/sys/power/state",
 			PowerDisk:        "/sys/power/disk",
@@ -84,8 +85,9 @@ func DefaultEnv() Env {
 		WriteFile:      writeSysfs,
 		Open:           os.Open,
 		CloseFile:      func(f *os.File) error { return f.Close() },
-		Lstat:          os.Lstat,
 		Readlink:       os.Readlink,
+		EvalSymlinks:   filepath.EvalSymlinks,
+		Stat:           unix.Stat,
 		Statfs:         unix.Statfs,
 		FreezeIoctl:    ioctl,
 		FstrimIoctl:    fstrimIoctl,
@@ -99,7 +101,6 @@ func DefaultEnv() Env {
 		Interfaces:     net.Interfaces,
 		InterfaceAddrs: interfaceAddrs,
 		Reboot:         unix.Reboot,
-		ShutdownDelay:  250 * time.Millisecond,
 	}
 }
 

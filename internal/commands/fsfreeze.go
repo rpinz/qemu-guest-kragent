@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // From linux/fs.h.
@@ -22,6 +24,7 @@ type mountEntry struct {
 	fsSpec string
 	fsFile string
 	fsType string
+	device uint64
 }
 
 func (s *Service) fsfreezeFreeze() (int, error) {
@@ -108,6 +111,7 @@ func (s *Service) withFreezeRollbackErr(frozenPaths []string, err error) error {
 		return err
 	}
 	if rollbackErr := s.thawMountPaths(frozenPaths); rollbackErr != nil {
+		s.freezeStatus = guestFsfreezeStatusFrozen
 		return fmt.Errorf("%w (rollback thaw failed: %w)", err, rollbackErr)
 	}
 	return err
@@ -145,43 +149,55 @@ func (s *Service) thawMount(path string) (bool, error) {
 }
 
 func (s *Service) getMountPoints() ([]mountEntry, error) {
-	f, err := os.Open(s.env.Paths.Mounts)
+	f, err := s.env.Open(s.env.Paths.Mounts)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
 
 	mounts := make([]mountEntry, 0, 10)
+	seen := make(map[uint64]bool)
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) < 3 {
+		before, after, ok := strings.Cut(scanner.Text(), " - ")
+		if !ok {
 			continue
 		}
-		spec := unescapeMountField(fields[0])
-		if spec == "" || spec[0] != '/' {
+		mount, fs := strings.Fields(before), strings.Fields(after)
+		if len(mount) < 6 || len(fs) < 3 {
 			continue
 		}
-		switch fields[2] {
+		switch fs[0] {
 		case "smbfs", "cifs", "nfs", "nfs4", "9p":
 			continue
 		}
-		st, err := s.env.Lstat(spec)
-		if err != nil && spec != "/dev/root" {
-			log.Printf("fsfreeze: skipping mount %q at %q due to stat error: %v", spec, fields[1], err)
+		majorText, minorText, ok := strings.Cut(mount[2], ":")
+		major, majorErr := strconv.ParseUint(majorText, 10, 32)
+		minor, minorErr := strconv.ParseUint(minorText, 10, 32)
+		if !ok || majorErr != nil || minorErr != nil {
 			continue
 		}
-		if err == nil && st.Mode()&os.ModeSymlink != 0 {
-			if _, err := s.env.Readlink(spec); err != nil {
-				log.Printf("fsfreeze: skipping mount %q at %q due to readlink error: %v", spec, fields[1], err)
+		spec := unescapeMountField(fs[1])
+		device := unix.Mkdev(uint32(major), uint32(minor))
+		// btrfs uses an anonymous device number in mountinfo.
+		if major == 0 {
+			var st unix.Stat_t
+			if fs[0] != "btrfs" {
 				continue
 			}
+			if s.env.Stat(spec, &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFBLK {
+				device = st.Rdev
+			}
 		}
-
+		if seen[device] {
+			continue
+		}
+		seen[device] = true
 		mounts = append(mounts, mountEntry{
 			fsSpec: spec,
-			fsFile: unescapeMountField(fields[1]),
-			fsType: fields[2],
+			fsFile: unescapeMountField(mount[4]),
+			fsType: fs[0],
+			device: device,
 		})
 	}
 	if err := scanner.Err(); err != nil {

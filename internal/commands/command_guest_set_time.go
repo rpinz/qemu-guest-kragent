@@ -43,14 +43,24 @@ func (s *Service) handleGuestSetTime(raw json.RawMessage) (qga.Result, error) {
 	if err := s.setRealtimeClock(target); err != nil {
 		return qga.Result{}, err
 	}
-	if err := s.env.WriteRTC(s.env.Now().UTC()); err != nil {
-		return qga.Result{}, err
+	if args.Time != nil {
+		if err := s.env.WriteRTC(s.env.Now().UTC()); err != nil {
+			return qga.Result{}, err
+		}
 	}
 	return qga.Result{Response: struct{}{}}, nil
 }
 
 func (s *Service) setRealtimeClock(nanos int64) error {
+	if nanos < 0 || nanos >= time.Date(2070, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano() {
+		return fmt.Errorf("time %d is outside the supported range", nanos)
+	}
+	// Truncate to microseconds, as QEMU does, without carrying into the next second.
+	nanos -= nanos % int64(time.Microsecond)
 	tv := unix.NsecToTimeval(nanos)
+	if sec, _ := tv.Unix(); sec != nanos/int64(time.Second) {
+		return fmt.Errorf("time %d cannot be represented on this guest", nanos)
+	}
 	return s.env.Settimeofday(&tv)
 }
 

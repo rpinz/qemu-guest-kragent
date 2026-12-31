@@ -2,14 +2,21 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
+	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // sessionDevice returns a device that serves input once and records replies.
@@ -51,6 +58,111 @@ func TestServeRetriesDeviceDiscovery(t *testing.T) {
 	if out.String() != "{\"return\":{}}\r\n" || !dev.closed {
 		t.Fatalf("device got %q (closed %v), want a ping reply and a close", out.String(), dev.closed)
 	}
+}
+
+func TestServeIgnoresTerminationUntilThawed(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, testServeIgnoresTerminationUntilThawed)
+}
+
+func testServeIgnoresTerminationUntilThawed(t *testing.T) {
+	env := testEnv(t)
+	env.exitOnSessionError = true
+	env.FindDevice = func() (string, error) { return "dev", nil }
+	dir := t.TempDir()
+	mount := filepath.Join(dir, "mount")
+	if err := os.WriteFile(mount, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env.Commands.Paths.Mounts = filepath.Join(dir, "mountinfo")
+	if err := os.WriteFile(env.Commands.Paths.Mounts, fmt.Appendf(nil,
+		"10 1 8:1 / %s rw - ext4 /dev/missing-alias rw\n", mount), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	frozen := false
+	env.Commands.FreezeIoctl = func(_ uintptr, req uintptr) error {
+		if req == ioctlFITHAW && !frozen {
+			return unix.EINVAL
+		}
+		frozen = req != ioctlFITHAW
+		return nil
+	}
+	signals := make(chan os.Signal)
+	env.stopSignals = signals
+	host, guest := net.Pipe()
+	t.Cleanup(func() { _ = host.Close() })
+	env.OpenDevice = func(string) (io.ReadWriteCloser, error) { return guest, nil }
+	done := make(chan error, 1)
+	go func() { done <- serve(env, Config{}) }()
+
+	if err := host.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	call := func(cmd, want string) {
+		t.Helper()
+		if _, err := fmt.Fprintf(host, `{"execute":%q}`, cmd); err != nil {
+			t.Fatalf("send %s: %v", cmd, err)
+		}
+		got := make([]byte, len(want))
+		if _, err := io.ReadFull(host, got); err != nil || string(got) != want {
+			t.Fatalf("%s = %q, %v; want %q", cmd, got, err, want)
+		}
+	}
+	sendSignal := func(sig os.Signal) {
+		t.Helper()
+		select {
+		case signals <- sig:
+		case err := <-done:
+			t.Fatalf("service exited early: %v", err)
+		case <-time.After(3 * time.Second):
+			t.Fatal("service did not receive signal")
+		}
+	}
+	call("guest-fsfreeze-freeze", "{\"return\":1}\r\n")
+	sendSignal(os.Interrupt)
+	synctest.Wait()
+	call("guest-fsfreeze-status", "{\"return\":\"frozen\"}\r\n")
+	call("guest-fsfreeze-thaw", "{\"return\":1}\r\n")
+	sendSignal(syscall.SIGTERM)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve did not exit cleanly: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("serve did not stop after thaw")
+	}
+}
+
+func TestServeStopsDuringDeviceDiscovery(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		env := testEnv(t)
+		env.Sleep = nil
+		env.RetryDelay = time.Hour
+		signals := make(chan os.Signal)
+		env.stopSignals = signals
+		finds := 0
+		env.FindDevice = func() (string, error) {
+			finds++
+			return "", errors.New("not found")
+		}
+		done := make(chan error, 1)
+		go func() { done <- serve(env, Config{}) }()
+
+		synctest.Wait()
+		signals <- syscall.SIGTERM
+		select {
+		case err := <-done:
+			if err != nil || finds != 1 {
+				t.Fatalf("serve = %v after %d lookups, want clean stop without another lookup", err, finds)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("serve did not interrupt the device discovery retry")
+		}
+	})
 }
 
 type stopServe struct{}
@@ -126,7 +238,7 @@ func TestGuestFileHandlesSurviveReconnectAndReset(t *testing.T) {
 		t.Helper()
 		dev, out := sessionDevice(input)
 		env.OpenDevice = func(string) (io.ReadWriteCloser, error) { return dev, nil }
-		if err := session(env, srv, "dev"); !errors.Is(err, io.EOF) {
+		if err := session(context.Background(), env, srv, "dev"); !errors.Is(err, io.EOF) {
 			t.Fatalf("session = %v, want EOF", err)
 		}
 		lines := strings.Split(out.String(), "\r\n")

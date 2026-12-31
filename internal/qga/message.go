@@ -2,6 +2,8 @@ package qga
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 )
@@ -38,16 +40,27 @@ const (
 	ClassCommandNotFound = "CommandNotFound"
 )
 
-// CommandNotFoundError reports a request for an unregistered command.
-type CommandNotFoundError struct{ Name string }
+// CommandNotFoundError reports a request for an unregistered or disabled command.
+type CommandNotFoundError struct {
+	Name     string
+	Disabled bool
+}
 
-func (e CommandNotFoundError) Error() string { return "unsupported command: " + e.Name }
+func (e CommandNotFoundError) Error() string {
+	if e.Disabled {
+		return "command " + e.Name + " is disabled while filesystems are frozen"
+	}
+	return "unsupported command: " + e.Name
+}
 
 // DecodeMessage validates one request object. On error, the returned Message
 // still carries the request id when it could be read.
 func DecodeMessage(raw json.RawMessage) (Message, error) {
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+	if err := jsonv2.Unmarshal(raw, &fields); err != nil || fields == nil {
+		if syntax, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
+			return Message{}, fmt.Errorf("invalid request: %w", syntax)
+		}
 		return Message{}, errors.New("invalid request: expected an object")
 	}
 	msg := Message{ID: fields["id"], Arguments: fields["arguments"]}

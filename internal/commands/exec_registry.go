@@ -7,11 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -134,7 +138,12 @@ func (r *execRegistry) start(args execArgs) (map[string]any, error) {
 	}
 	r.mu.Unlock()
 
-	cmd := exec.Command(args.Path, args.Arg...)
+	path, err := guestExecPath(args.Path, args.Env)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(path, args.Arg...)
+	cmd.Args[0] = args.Path
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Env = args.Env
 
@@ -215,6 +224,41 @@ func (r *execRegistry) start(args execArgs) (map[string]any, error) {
 	}()
 
 	return map[string]any{"pid": pid}, nil
+}
+
+func guestExecPath(name string, env []string) (string, error) {
+	if strings.ContainsRune(name, '/') {
+		return name, nil
+	}
+	for i := len(env) - 1; i >= 0; i-- {
+		if path, ok := strings.CutPrefix(env[i], "PATH="); ok {
+			return searchGuestExecPath(name, path)
+		}
+	}
+	return name, nil
+}
+
+func searchGuestExecPath(name, path string) (string, error) {
+	var denied bool
+	for dir := range strings.SplitSeq(path, string(os.PathListSeparator)) {
+		candidate, err := filepath.Abs(filepath.Join(dir, name))
+		if err != nil {
+			return "", err
+		}
+		st, err := os.Stat(candidate)
+		if err == nil && !st.IsDir() {
+			err = unix.Faccessat(unix.AT_FDCWD, candidate, unix.X_OK, unix.AT_EACCESS)
+			if err == nil {
+				return candidate, nil
+			}
+		}
+		denied = denied || errors.Is(err, os.ErrPermission)
+	}
+	err := exec.ErrNotFound
+	if denied {
+		err = os.ErrPermission
+	}
+	return "", &exec.Error{Name: name, Err: err}
 }
 
 func (r *execRegistry) status(pid int) (map[string]any, error) {
