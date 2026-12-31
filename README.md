@@ -14,16 +14,21 @@ The root package, `github.com/rpinz/qemu-guest-kragent`, builds the same program
 
 ## Layout
 
-- `cmd/qemu-guest-kragent`: the program's entry point.
-- `internal/agent`: the guest agent: transport, command dispatch, and one `command_guest_*.go` file per QGA command.
+- `cmd/qemu-guest-kragent`: the program's entry point. It calls `agent.Main`.
+- `internal/agent`: flags, device discovery and reconnects, and wiring of the packages below. It holds the `firmwareVersion` stamp.
+- `internal/qga`: the QGA wire protocol: framing and `0xFF` resets, request size and malformed-request limits, envelopes and error classes, argument validation, and the command registry and dispatcher.
+- `internal/transport`: finding and opening the `org.qemu.guest_agent.0` virtio-serial port, and reading it with edge-triggered epoll.
+- `internal/commands`: one `command_guest_*.go` file per QGA command, and the state they share (exec processes, file handles, freeze state).
 - `e2e`: gokrazy-in-QEMU end-to-end test (build tag `e2e`).
-- `scripts`: release checks used by CI.
+- `scripts`: the coverage gate and release checks used by CI.
+
+`agent` imports the other three packages, and `commands` imports `qga`; nothing else imports another internal package. Each package's system calls go through an injected `Env` struct, so tests use fakes instead of package-level hooks. See [CONTRIBUTING.md](CONTRIBUTING.md) to add a command.
 
 ## Development, CI, and releases
 
 `make help` lists the targets. Tool versions are pinned in the `Makefile`, and CI runs the same targets. `go.mod` requires Go 1.27 for consumers, and its `toolchain go1.27.5` line pins the exact Go that CI and releases use. Workflow actions are pinned to commit SHAs, and runners to `ubuntu-26.04`. Dependabot proposes updates weekly.
 
-- `make ci` runs the local gates: `go mod tidy`, golangci-lint for linux/amd64, arm64, arm, and 386, race tests with a coverage gate (`COVERAGE_MIN`, default 90%), 32-bit tests, govulncheck, actionlint, and shellcheck. golangci-lint includes gosec; `.golangci.yml` explains the excluded rules.
+- `make ci` runs the local gates: `go mod tidy`, golangci-lint for linux/amd64, arm64, arm, and 386, race tests with a coverage gate (`COVERAGE_MIN`, default 90%, for the total and for each non-`main` package; see `scripts/check-coverage.sh`), 32-bit tests, govulncheck, actionlint, and shellcheck. golangci-lint includes gosec; `.golangci.yml` explains the excluded rules.
 - `make e2e` builds a gokrazy image from this checkout with `gok`, boots it under `qemu-system-x86_64` with a QGA virtio-serial channel, and drives the agent from the host. It runs sync, ping, info, file I/O, and other commands, and ends with `guest-shutdown`, which must power off the VM. It boots both amd64 gokrazy kernels: `gokrazy/kernel.amd64` (upstream, for PCs and VMs) and `rtr7/kernel` (used by gokrazy's QEMU guide). The kernels and gokrazy modules are pinned in the test, so results change only when you bump them. It needs `gok` (`make install-gok`) and QEMU, and uses KVM when available. The test also checks that gokrazy's `GoBuildFlags` can stamp the `guest-info` version: `"GoBuildFlags": ["-ldflags=-X github.com/rpinz/qemu-guest-kragent/internal/agent.firmwareVersion=1.2.3"]`.
 - `make snapshot` builds the release artifacts locally with GoReleaser without publishing them.
 
@@ -39,7 +44,7 @@ gokrazy builds packages from Go source, so it doesn't use the release binaries. 
 ## Current implementation status
 
 - `guest-info` firmware version is `0.0.1` in source builds; release binaries report their tag.
-- Commands are dispatched through a centralized registry with one handler per `command_guest_*.go` implementation.
+- Commands are dispatched through a central registry (`internal/qga`), with one handler per `internal/commands/command_guest_*.go` file.
 - Runtime now retries device/session failures and can recover from malformed JSON command payloads (up to a per-session limit).
 - `guest-exec` and `guest-exec-status` include bounded I/O capture, bounded input size, process timeout handling, and active process limits.
 
@@ -110,3 +115,6 @@ Run:
 
 - `go test ./...`
 - `go test -race ./...`
+- `make ci` for every gate CI runs, and `make e2e` for the gokrazy QEMU test.
+
+`internal/agent/golden_test.go` replays a fixed QGA transcript through the whole agent and compares every reply byte for byte with `internal/agent/testdata/golden_protocol.txt`. If a change alters a reply on purpose, regenerate the file with `go test ./internal/agent -run Golden -update-golden` and review the diff.
