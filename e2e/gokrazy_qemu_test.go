@@ -30,7 +30,8 @@ const (
 	hostname    = "qgk-e2e"
 	stampedVer  = "e2e"
 	bootTimeout = 3 * time.Minute
-	agentPkg    = "github.com/rpinz/qemu-guest-kragent"
+	agentPkg    = "github.com/rpinz/qemu-guest-kragent/cmd/qemu-guest-kragent"
+	versionVar  = "github.com/rpinz/qemu-guest-kragent/internal/agent.firmwareVersion"
 )
 
 // Every module gok would otherwise fetch at @latest is pinned, so the e2e
@@ -192,7 +193,7 @@ func buildImage(t *testing.T, repoRoot, work, kernel, kernelVersion string) stri
 		"Packages":        []string{},
 		"PackageConfig": map[string]any{
 			agentPkg: map[string]any{
-				"GoBuildFlags": []string{"-ldflags=-X main.firmwareVersion=" + stampedVer},
+				"GoBuildFlags": []string{"-ldflags=-X " + versionVar + "=" + stampedVer},
 			},
 		},
 	}
@@ -232,7 +233,7 @@ func buildImage(t *testing.T, repoRoot, work, kernel, kernelVersion string) stri
 		}
 	}
 	// A local path makes gok add a replace directive to this checkout.
-	gok("add", repoRoot)
+	gok("add", filepath.Join(repoRoot, "cmd", "qemu-guest-kragent"))
 	img := filepath.Join(work, "disk.img")
 	start := time.Now()
 	gok("overwrite", "--full", img, "--target_storage_bytes", "1258299392")
