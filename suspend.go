@@ -43,7 +43,7 @@ func readPowerModes(path string) (map[string]bool, string, error) {
 	}
 	modes := map[string]bool{}
 	active := ""
-	for _, field := range strings.Fields(string(bytes.TrimSpace(raw))) {
+	for field := range strings.FieldsSeq(string(bytes.TrimSpace(raw))) {
 		if strings.HasPrefix(field, "[") && strings.HasSuffix(field, "]") {
 			field = strings.Trim(field, "[]")
 			active = field

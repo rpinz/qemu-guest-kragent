@@ -128,7 +128,7 @@ func TestExecRegistryPruneAndCapacity(t *testing.T) {
 
 	reg := newExecRegistry()
 	now := time.Now()
-	for i := 0; i < execRegistrySoftSize; i++ {
+	for i := range execRegistrySoftSize {
 		reg.results[i] = &execResult{exited: true, doneAt: now.Add(-execRegistryMaxAge - time.Minute)}
 	}
 	reg.pruneLocked(now)
@@ -136,7 +136,7 @@ func TestExecRegistryPruneAndCapacity(t *testing.T) {
 		t.Fatalf("results len after prune = %d, want 0", len(reg.results))
 	}
 
-	for i := 0; i < execRegistryHardSize; i++ {
+	for i := range execRegistryHardSize {
 		reg.results[i] = &execResult{exited: false}
 	}
 	if err := reg.ensureCapacityLocked(); err == nil || !strings.Contains(err.Error(), "too many active") {
@@ -144,7 +144,7 @@ func TestExecRegistryPruneAndCapacity(t *testing.T) {
 	}
 
 	reg = newExecRegistry()
-	for i := 0; i < execRegistryMaxActive; i++ {
+	for i := range execRegistryMaxActive {
 		reg.results[i] = &execResult{exited: false}
 	}
 	if err := reg.ensureCapacityLocked(); err == nil || !strings.Contains(err.Error(), "too many active") {

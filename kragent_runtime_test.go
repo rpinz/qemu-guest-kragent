@@ -621,7 +621,7 @@ func TestRunAgentSessionRejectsOversizedRequests(t *testing.T) {
 
 	ping := `{"execute":"guest-ping","id":%d}`
 	var small strings.Builder
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		fmt.Fprintf(&small, ping, i)
 	}
 	if small.Len() <= int(maxRequestBytes) {
@@ -637,7 +637,7 @@ func TestRunAgentSessionRejectsOversizedRequests(t *testing.T) {
 	if len(lines) != 12 {
 		t.Fatalf("replies = %q, want 8 pings, an error, a ping, an error, a ping", lines)
 	}
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		if want := fmt.Sprintf(`{"return":{},"id":%d}`, i); lines[i] != want {
 			t.Fatalf("reply %d = %q, want %q", i, lines[i], want)
 		}

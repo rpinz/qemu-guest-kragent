@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"os"
 	"time"
 
@@ -80,19 +82,45 @@ func readHardwareClock() (int64, error) {
 }
 
 func writeHardwareClock(now time.Time) error {
+	rtc, err := rtcTimeFor(now)
+	if err != nil {
+		return err
+	}
 	f, err := os.OpenFile("/dev/rtc", os.O_RDWR, 0)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
+	return unix.IoctlSetRTCTime(int(f.Fd()), rtc)
+}
 
+func rtcTimeFor(now time.Time) (*unix.RTCTime, error) {
 	now = now.UTC()
-	return unix.IoctlSetRTCTime(int(f.Fd()), &unix.RTCTime{
-		Sec:  int32(now.Second()),
-		Min:  int32(now.Minute()),
-		Hour: int32(now.Hour()),
-		Mday: int32(now.Day()),
-		Mon:  int32(now.Month()) - 1,
-		Year: int32(now.Year()) - 1900,
-	})
+	var rtc unix.RTCTime
+	fields := []struct {
+		dst *int32
+		val int
+	}{
+		{&rtc.Sec, now.Second()},
+		{&rtc.Min, now.Minute()},
+		{&rtc.Hour, now.Hour()},
+		{&rtc.Mday, now.Day()},
+		{&rtc.Mon, int(now.Month()) - 1},
+		{&rtc.Year, now.Year() - 1900},
+	}
+	for _, f := range fields {
+		v, err := toInt32(f.val)
+		if err != nil {
+			return nil, fmt.Errorf("time %s is outside the RTC range: %w", now.Format(time.RFC3339), err)
+		}
+		*f.dst = v
+	}
+	return &rtc, nil
+}
+
+func toInt32(v int) (int32, error) {
+	if v < math.MinInt32 || v > math.MaxInt32 {
+		return 0, fmt.Errorf("%d overflows int32", v)
+	}
+	return int32(v), nil
 }

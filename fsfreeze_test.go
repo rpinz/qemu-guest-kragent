@@ -297,7 +297,7 @@ func TestGetMountPointsSkipsBrokenSpecEntries(t *testing.T) {
 	}
 }
 
-func TestGetMountPointsUnescapesAndSkipsDirectDM(t *testing.T) {
+func TestGetMountPointsUnescapesAndSkipsMissingDevice(t *testing.T) {
 	prevPath := fsfreezeMountsPath
 	prevLstat := fsfreezeLstat
 	prevReadlink := fsfreezeReadlink
@@ -321,7 +321,13 @@ func TestGetMountPointsUnescapesAndSkipsDirectDM(t *testing.T) {
 		t.Fatalf("WriteFile(mounts): %v", err)
 	}
 	fsfreezeMountsPath = mountsFile
-	fsfreezeLstat = os.Lstat
+	// Hermetic: CI hosts with LVM or dm-crypt have a real /dev/dm-0.
+	fsfreezeLstat = func(name string) (os.FileInfo, error) {
+		if name == "/dev/dm-0" {
+			return nil, &os.PathError{Op: "lstat", Path: name, Err: syscall.ENOENT}
+		}
+		return os.Lstat(name)
+	}
 	fsfreezeReadlink = os.Readlink
 
 	mounts, err := getMountPoints()
@@ -329,7 +335,7 @@ func TestGetMountPointsUnescapesAndSkipsDirectDM(t *testing.T) {
 		t.Fatalf("getMountPoints: %v", err)
 	}
 	if len(mounts) != 1 {
-		t.Fatalf("mounts = %#v, want single non-dm mount", mounts)
+		t.Fatalf("mounts = %#v, want only the mount whose device exists", mounts)
 	}
 	if got, want := mounts[0].fsFile, "/mnt/bean ops"; got != want {
 		t.Fatalf("mountpoint = %q, want %q", got, want)
@@ -408,8 +414,12 @@ func TestFreezeMountPointsSpecialErrorBranches(t *testing.T) {
 		}
 		return syscall.EIO
 	}
-	if _, err := freezeMountPoints([]mountEntry{{fsFile: m1}, {fsFile: m2}}); err == nil || !strings.Contains(err.Error(), "rollback thaw failed") {
+	_, err = freezeMountPoints([]mountEntry{{fsFile: m1}, {fsFile: m2}})
+	if err == nil || !strings.Contains(err.Error(), "rollback thaw failed") {
 		t.Fatalf("error = %v, want rollback failure annotation", err)
+	}
+	if !errors.Is(err, syscall.EIO) {
+		t.Fatalf("error = %v, want the freeze errno to stay wrapped after a failed rollback", err)
 	}
 }
 
@@ -467,7 +477,7 @@ func TestWithFreezeRollbackErrBranches(t *testing.T) {
 	fsfreezeClose = func(f *os.File) error { return f.Close() }
 	fsfreezeIoctl = func(_ uintptr, _ uintptr) error { return syscall.EINVAL }
 	baseErr := errors.New("base")
-	if got := withFreezeRollbackErr([]string{path}, baseErr); got != baseErr {
+	if got := withFreezeRollbackErr([]string{path}, baseErr); !errors.Is(got, baseErr) || got.Error() != baseErr.Error() {
 		t.Fatalf("withFreezeRollbackErr rollback success = %v, want base err", got)
 	}
 }

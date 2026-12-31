@@ -29,3 +29,12 @@ func TestHandleGuestGetFSInfo(t *testing.T) {
 		t.Fatalf("fsinfo = %#v, want root mount", info)
 	}
 }
+
+func TestPositiveUint64(t *testing.T) {
+	if got := positiveUint64(int32(-1)); got != 0 {
+		t.Fatalf("positiveUint64(-1) = %d, want 0", got)
+	}
+	if got := positiveUint64(int64(4096)); got != 4096 {
+		t.Fatalf("positiveUint64(4096) = %d, want 4096", got)
+	}
+}

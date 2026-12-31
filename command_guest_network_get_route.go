@@ -147,12 +147,12 @@ func parseIPv4RouteLine(line string) (guestNetworkRoute, error) {
 		Iface:       fields[0],
 		Destination: destination,
 		Metric:      metric,
-		Flags:       uint64Ptr(flags),
-		RefCnt:      intPtr(refCnt),
-		Use:         intPtr(useCount),
-		Window:      intPtr(window),
-		MTU:         intPtr(mtu),
-		IRTT:        intPtr(irtt),
+		Flags:       new(flags),
+		RefCnt:      new(refCnt),
+		Use:         new(useCount),
+		Window:      new(window),
+		MTU:         new(mtu),
+		IRTT:        new(irtt),
 		Version:     4,
 	}
 	if gateway != "0.0.0.0" {
@@ -236,9 +236,9 @@ func parseIPv6RouteLine(line string) (guestNetworkRoute, error) {
 		Iface:        fields[9],
 		Destination:  destination,
 		Metric:       metric,
-		Flags:        uint64Ptr(flags),
-		RefCnt:       intPtr(refCnt),
-		Use:          intPtr(useCount),
+		Flags:        new(flags),
+		RefCnt:       new(refCnt),
+		Use:          new(useCount),
 		DesPrefixLen: strconv.FormatUint(desPrefix, 10),
 		Source:       source,
 		SrcPrefixLen: strconv.FormatUint(srcPrefix, 10),
@@ -285,8 +285,4 @@ func parseHexInt(value string) (int, error) {
 		return 0, err
 	}
 	return int(n), nil
-}
-
-func intPtr(v int) *int {
-	return &v
 }

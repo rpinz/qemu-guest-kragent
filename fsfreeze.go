@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -66,8 +67,8 @@ func fsfreezeFreezeList(mountpoints []string) (int, error) {
 func freezeMountPoints(mounts []mountEntry) (int, error) {
 	frozenCount := 0
 	frozenPaths := make([]string, 0, len(mounts))
-	for i := len(mounts) - 1; i >= 0; i-- {
-		mp := mounts[i]
+	for _, mp := range slices.Backward(mounts) {
+
 		f, err := fsfreezeOpen(mp.fsFile)
 		if err != nil {
 			return 0, withFreezeRollbackErr(frozenPaths, fmt.Errorf("open mount path for fsfreeze-freeze: %w", err))
@@ -116,15 +117,15 @@ func withFreezeRollbackErr(frozenPaths []string, err error) error {
 		return err
 	}
 	if rollbackErr := thawMountPaths(frozenPaths); rollbackErr != nil {
-		return fmt.Errorf("%v (rollback thaw failed: %v)", err, rollbackErr)
+		return fmt.Errorf("%w (rollback thaw failed: %w)", err, rollbackErr)
 	}
 	return err
 }
 
 func thawMountPaths(paths []string) error {
 	var rollbackErr error
-	for i := len(paths) - 1; i >= 0; i-- {
-		_, err := thawMount(paths[i])
+	for _, path := range slices.Backward(paths) {
+		_, err := thawMount(path)
 		rollbackErr = errors.Join(rollbackErr, err)
 	}
 	return rollbackErr

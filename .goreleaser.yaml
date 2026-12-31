@@ -1,0 +1,67 @@
+version: 2
+
+project_name: qemu-guest-kragent
+
+report_sizes: true
+
+builds:
+  - id: qemu-guest-kragent
+    binary: qemu-guest-kragent
+    env:
+      - CGO_ENABLED=0
+    goos: [linux]
+    goarch: [amd64, arm64, arm]
+    goarm: ["6"]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -buildid= -X main.firmwareVersion={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  # Bare binaries with version-less names, so releases/latest/download/<name> is stable.
+  - id: binary
+    formats: [binary]
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: SHA256SUMS
+  algorithm: sha256
+
+sboms:
+  - id: binary
+    artifacts: binary
+    cmd: syft
+    args: ["scan", "${artifact}", "--output", "spdx-json=${document}"]
+    documents:
+      - "{{ .ArtifactName }}.spdx.json"
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot+{{ .ShortCommit }}"
+
+changelog:
+  use: github
+  sort: asc
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\(.+\))??!?:.+$'
+      order: 0
+    - title: Bug fixes
+      regexp: '^.*?fix(\(.+\))??!?:.+$'
+      order: 1
+    - title: Other
+      order: 999
+  filters:
+    exclude:
+      - "^chore:"
+      - "^docs:"
+      - "^test:"
+      - "^ci:"
+      - "^Merge pull request"
+      - "^Merge branch"
+
+release:
+  # Published by a maintainer after release.yml verifies and attests the assets.
+  draft: true
+  replace_existing_draft: true
+  prerelease: auto

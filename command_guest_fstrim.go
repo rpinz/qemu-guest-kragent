@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"syscall"
 	"unsafe"
@@ -83,8 +84,8 @@ func runGuestFstrim(minimum int64) (guestFilesystemTrimResponse, error) {
 		if err != nil {
 			result.Error = err.Error()
 		} else {
-			result.Trimmed = int64Ptr(trimmed)
-			result.Minimum = int64Ptr(effectiveMinimum)
+			result.Trimmed = new(trimmed)
+			result.Minimum = new(effectiveMinimum)
 		}
 		results = append(results, result)
 	}
@@ -92,6 +93,9 @@ func runGuestFstrim(minimum int64) (guestFilesystemTrimResponse, error) {
 }
 
 func runFstrimOnMount(path string, minimum int64) (trimmed, effectiveMinimum int64, err error) {
+	if minimum < 0 {
+		return 0, 0, errors.New("minimum must not be negative")
+	}
 	f, err := guestFstrimOpen(path)
 	if err != nil {
 		return 0, 0, err
@@ -107,9 +111,12 @@ func runFstrimOnMount(path string, minimum int64) (trimmed, effectiveMinimum int
 	if errno != 0 {
 		return 0, 0, os.NewSyscallError("ioctl", errno)
 	}
-	return int64(r.Len), int64(r.Minlen), nil
+	return clampInt64(r.Len), clampInt64(r.Minlen), nil
 }
 
-func int64Ptr(v int64) *int64 {
-	return &v
+func clampInt64(v uint64) int64 {
+	if v > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(v)
 }

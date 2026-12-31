@@ -251,7 +251,7 @@ func TestGuestFileHandleLimitPreventsSideEffects(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { state.files.closeAll() })
-	for i := 0; i < fileHandleMax; i++ {
+	for range fileHandleMax {
 		openFile(t, state, src, "r")
 	}
 	if _, err := callFile(t, state, "guest-file-open", fmt.Sprintf(`{"path":%q,"mode":"w"}`, src)); err == nil {

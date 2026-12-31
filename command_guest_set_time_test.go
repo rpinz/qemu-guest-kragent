@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"math"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -146,5 +148,22 @@ func TestHandleGuestSetTimeRealtimeClockError(t *testing.T) {
 
 	if _, err := handleGuestSetTime(json.RawMessage(`{}`), nil); err == nil {
 		t.Fatal("expected realtime clock error")
+	}
+}
+
+func TestRTCTimeFor(t *testing.T) {
+	rtc, err := rtcTimeFor(time.Date(2026, time.December, 31, 23, 59, 58, 0, time.FixedZone("EST", -5*3600)))
+	if err != nil {
+		t.Fatalf("rtcTimeFor: %v", err)
+	}
+	if rtc.Year != 127 || rtc.Mon != 0 || rtc.Mday != 1 || rtc.Hour != 4 || rtc.Min != 59 || rtc.Sec != 58 {
+		t.Fatalf("rtc = %+v, want 2027-01-01T04:59:58Z in RTC encoding", *rtc)
+	}
+
+	if strconv.IntSize == 64 {
+		year := int64(math.MaxInt32) + 1900 + 1
+		if _, err := rtcTimeFor(time.Date(int(year), time.January, 1, 0, 0, 0, 0, time.UTC)); err == nil {
+			t.Fatal("expected out-of-range year error")
+		}
 	}
 }
