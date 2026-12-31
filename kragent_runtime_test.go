@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -9,10 +11,80 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
+
+func TestRunAgentSessionQGAWireProtocol(t *testing.T) {
+	prevReader := guestReadAgentReader
+	t.Cleanup(func() { guestReadAgentReader = prevReader })
+
+	const input = `{"execute":"guest-sync","arguments":{"id":98,"ignored":"stale`
+	const requests = "\xff" + `{
+		"execute":"guest-sync-delimited",
+		"arguments":{"id":9223372036854775807},"id":{"client":123}
+	}` + `{"execute":"guest-sync","arguments":{"id":0},"id":null}` +
+		`{"execute":"guest-get-devices","id":9}` +
+		`{"execute":"guest-sync","arguments":{},"id":"missing"}` +
+		`{"execute":"guest-sync","arguments":{"id":null},"id":"null"}` +
+		`{"execute":"guest-sync","arguments":{"ID":1},"id":"case"}` +
+		`{"execute":"guest-ping","arguments":{"unexpected":true},"id":"extra"}` +
+		`{"execute":"guest-ping","arguments":null,"id":"not-object"}` +
+		`{"execute":"guest-ping","id":9007199254740993}`
+
+	for _, bytewise := range []bool{false, true} {
+		name := "coalesced"
+		if bytewise {
+			name = "bytewise"
+		}
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "device")
+			if err := os.WriteFile(path, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			guestReadAgentReader = func(int) io.Reader {
+				r := strings.NewReader(input + requests)
+				if bytewise {
+					return iotest.OneByteReader(r)
+				}
+				return r
+			}
+			if err := runAgentSession(path, &agentState{}); !errors.Is(err, io.EOF) {
+				t.Fatalf("session ended with %v, want EOF", err)
+			}
+			out, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(string(out), "\r\n")
+			if len(lines) != 10 || lines[9] != "" {
+				t.Fatalf("wrong number of framed replies: %q", out)
+			}
+			for i, want := range map[int]string{
+				0: "\xff" + `{"return":9223372036854775807,"id":{"client":123}}`,
+				1: `{"return":0,"id":null}`,
+				8: `{"return":{},"id":9007199254740993}`,
+			} {
+				if lines[i] != want {
+					t.Errorf("reply %d = %q, want %q", i, lines[i], want)
+				}
+			}
+			for i, id := range []string{`9`, `"missing"`, `"null"`, `"case"`, `"extra"`, `"not-object"`} {
+				var reply errorEnvelope
+				class := "GenericError"
+				if i == 0 {
+					class = "CommandNotFound"
+				}
+				if err := json.Unmarshal([]byte(lines[i+2]), &reply); err != nil ||
+					string(reply.ID) != id || reply.Err.Class != class {
+					t.Errorf("error reply %d = %q, want %s and id %s (decode: %v)", i, lines[i+2], class, id, err)
+				}
+			}
+		})
+	}
+}
 
 func TestMainUsesInjectedRunnerAndFatal(t *testing.T) {
 	prevRun := guestRunAgent
@@ -102,7 +174,7 @@ func TestRunAgentRecoversFromMalformedJSON(t *testing.T) {
 	guestFindAgentDevice = func() (string, error) { return tmp, nil }
 	guestOpenFile = os.OpenFile
 	guestReadAgentReader = func(int) io.Reader {
-		return strings.NewReader("{bad\n{\"execute\":\"guest-ping\"}\n")
+		return strings.NewReader("{\n\"execute\" bad\n{\"execute\":\"guest-ping\"}\n")
 	}
 	guestRetrySessionErrors = false
 
@@ -113,8 +185,48 @@ func TestRunAgentRecoversFromMalformedJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile(temp dev): %v", err)
 	}
-	if !strings.Contains(string(reply), "\"return\"") {
-		t.Fatalf("reply = %q, want guest-ping response", reply)
+	if !strings.Contains(string(reply), `"return"`) || strings.Count(string(reply), "\r\n") != 2 {
+		t.Fatalf("reply = %q, want one parse error followed by a guest-ping response", reply)
+	}
+}
+
+func TestRunAgentRecoversFromTypeMismatchWithoutSkippingNextMessage(t *testing.T) {
+	prevFind := guestFindAgentDevice
+	prevOpen := guestOpenFile
+	prevReader := guestReadAgentReader
+	prevRetrySessionErrors := guestRetrySessionErrors
+	t.Cleanup(func() {
+		guestFindAgentDevice = prevFind
+		guestOpenFile = prevOpen
+		guestReadAgentReader = prevReader
+		guestRetrySessionErrors = prevRetrySessionErrors
+	})
+
+	tmp := filepath.Join(t.TempDir(), "dev")
+	f, err := os.Create(tmp)
+	if err != nil {
+		t.Fatalf("Create temp dev: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("Close temp dev: %v", err)
+	}
+
+	guestFindAgentDevice = func() (string, error) { return tmp, nil }
+	guestOpenFile = os.OpenFile
+	guestReadAgentReader = func(int) io.Reader {
+		return strings.NewReader(`{"execute":{}}{"execute":"guest-ping"}`)
+	}
+	guestRetrySessionErrors = false
+
+	if err := runAgent(); !errors.Is(err, io.EOF) {
+		t.Fatalf("runAgent error = %v, want EOF", err)
+	}
+	reply, err := os.ReadFile(tmp)
+	if err != nil {
+		t.Fatalf("ReadFile(temp dev): %v", err)
+	}
+	if !strings.Contains(string(reply), `"return"`) {
+		t.Fatalf("reply = %q, want response to guest-ping after type mismatch", reply)
 	}
 }
 
@@ -452,3 +564,86 @@ func (f fakeFileInfo) IsDir() bool        { return false }
 func (f fakeFileInfo) Sys() any           { return nil }
 
 var _ fs.FileInfo = fakeFileInfo{}
+
+func runSessionWithInput(t *testing.T, state *agentState, input string) []string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "device")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prevReader := guestReadAgentReader
+	t.Cleanup(func() { guestReadAgentReader = prevReader })
+	guestReadAgentReader = func(int) io.Reader { return strings.NewReader(input) }
+	if err := runAgentSession(path, state); !errors.Is(err, io.EOF) {
+		t.Fatalf("session ended with %v, want EOF", err)
+	}
+	out, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(out), "\r\n")
+	return lines[:len(lines)-1]
+}
+
+func TestGuestFileHandlesSurviveReconnectAndReset(t *testing.T) {
+	state := &agentState{files: newFileRegistry()}
+	t.Cleanup(func() { state.files.closeAll() })
+	path := filepath.Join(t.TempDir(), "log")
+
+	lines := runSessionWithInput(t, state, fmt.Sprintf(
+		`{"execute":"guest-file-open","arguments":{"path":%q,"mode":"w+"},"id":"open"}`+"\n"+
+			`{"execute":"guest-file-write","arguments":{"handle":1,"buf-b64":"aGVsbG8="},"id":2}`+"\n", path))
+	want := []string{`{"return":1,"id":"open"}`, `{"return":{"count":5,"eof":false},"id":2}`}
+	if strings.Join(lines, "|") != strings.Join(want, "|") {
+		t.Fatalf("first session replies = %q, want %q", lines, want)
+	}
+
+	lines = runSessionWithInput(t, state, `{"execute":"guest-file-seek","arguments":{"handle":1,"offset":0,"whence":"set"`+
+		"\xff"+`{"execute":"guest-file-seek","arguments":{"handle":1,"offset":0,"whence":"set"},"id":3}`+
+		`{"execute":"guest-file-read","arguments":{"handle":1,"count":16},"id":4}`+
+		`{"execute":"guest-file-close","arguments":{"handle":1},"id":5}`+
+		`{"execute":"guest-file-flush","arguments":{"handle":1},"id":6}`)
+	want = []string{
+		`{"return":{"position":0,"eof":false},"id":3}`,
+		`{"return":{"count":5,"buf-b64":"aGVsbG8=","eof":true},"id":4}`,
+		`{"return":{},"id":5}`,
+	}
+	if len(lines) != 4 || strings.Join(lines[:3], "|") != strings.Join(want, "|") ||
+		!strings.Contains(lines[3], `"GenericError"`) || !strings.HasSuffix(lines[3], `"id":6}`) {
+		t.Fatalf("second session replies = %q, want %q followed by a stale-handle error", lines, want)
+	}
+}
+
+func TestRunAgentSessionRejectsOversizedRequests(t *testing.T) {
+	prevMax := maxRequestBytes
+	t.Cleanup(func() { maxRequestBytes = prevMax })
+	maxRequestBytes = 128
+
+	ping := `{"execute":"guest-ping","id":%d}`
+	var small strings.Builder
+	for i := 0; i < 8; i++ {
+		fmt.Fprintf(&small, ping, i)
+	}
+	if small.Len() <= int(maxRequestBytes) {
+		t.Fatal("adjacent requests must exceed the per-request limit for this test")
+	}
+	oversized := `{"execute":"guest-file-write","arguments":{"handle":1,"buf-b64":"` +
+		strings.Repeat("QUFB", 100) + `"},"id":"big"}`
+	input := small.String() + "\n" + oversized + "\n" + fmt.Sprintf(ping, 99) + "\n" +
+		`{"execute":"guest-file-write","arguments":{"buf-b64":"` + strings.Repeat("QUFB", 100) +
+		"\xff" + fmt.Sprintf(ping, 100)
+
+	lines := runSessionWithInput(t, &agentState{}, input)
+	if len(lines) != 12 {
+		t.Fatalf("replies = %q, want 8 pings, an error, a ping, an error, a ping", lines)
+	}
+	for i := 0; i < 8; i++ {
+		if want := fmt.Sprintf(`{"return":{},"id":%d}`, i); lines[i] != want {
+			t.Fatalf("reply %d = %q, want %q", i, lines[i], want)
+		}
+	}
+	if !strings.Contains(lines[8], "size limit") || lines[9] != `{"return":{},"id":99}` ||
+		!strings.Contains(lines[10], "size limit") || lines[11] != `{"return":{},"id":100}` {
+		t.Fatalf("oversized recovery replies = %q", lines[8:])
+	}
+}

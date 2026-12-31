@@ -2,10 +2,11 @@ package main
 
 import (
 	"bufio"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -50,20 +51,15 @@ func handleGuestNetworkGetRoute(_ json.RawMessage, _ *agentState) (commandResult
 }
 
 func getGuestNetworkRoutes() ([]guestNetworkRoute, error) {
-	var out []guestNetworkRoute
-
 	v4, err := readIPv4Routes(guestIPv4RoutePath)
 	if err != nil {
 		return nil, err
 	}
-	out = append(out, v4...)
-
 	v6, err := readIPv6Routes(guestIPv6RoutePath)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	out = append(out, v6...)
-	return out, nil
+	return append(v4, v6...), nil
 }
 
 func readIPv4Routes(path string) ([]guestNetworkRoute, error) {
@@ -105,15 +101,15 @@ func parseIPv4RouteLine(line string) (guestNetworkRoute, error) {
 		return guestNetworkRoute{}, fmt.Errorf("unexpected /proc/net/route format")
 	}
 
-	destination, err := decodeIPv4HexLE(fields[1])
+	destination, err := decodeIPv4RouteAddress(fields[1])
 	if err != nil {
 		return guestNetworkRoute{}, fmt.Errorf("parse destination: %w", err)
 	}
-	gateway, err := decodeIPv4HexLE(fields[2])
+	gateway, err := decodeIPv4RouteAddress(fields[2])
 	if err != nil {
 		return guestNetworkRoute{}, fmt.Errorf("parse gateway: %w", err)
 	}
-	mask, err := decodeIPv4HexLE(fields[7])
+	mask, err := decodeIPv4RouteAddress(fields[7])
 	if err != nil {
 		return guestNetworkRoute{}, fmt.Errorf("parse mask: %w", err)
 	}
@@ -251,13 +247,14 @@ func parseIPv6RouteLine(line string) (guestNetworkRoute, error) {
 	}, nil
 }
 
-func decodeIPv4HexLE(value string) (string, error) {
+func decodeIPv4RouteAddress(value string) (string, error) {
 	v, err := strconv.ParseUint(value, 16, 32)
 	if err != nil {
 		return "", err
 	}
-	ip := net.IPv4(byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
-	return ip.String(), nil
+	var address [4]byte
+	binary.NativeEndian.PutUint32(address[:], uint32(v))
+	return netip.AddrFrom4(address).String(), nil
 }
 
 func decodeIPv6Hex(value string) (string, error) {
@@ -268,7 +265,7 @@ func decodeIPv6Hex(value string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return net.IP(raw).String(), nil
+	return netip.AddrFrom16([16]byte(raw)).String(), nil
 }
 
 func parseFlexibleInt(value string) (int, error) {

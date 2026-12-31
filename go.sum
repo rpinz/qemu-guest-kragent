@@ -1,2 +1,4 @@
+github.com/umegbewe/go-utmp v1.0.0 h1:aIpmjA+VV7xMgMpDJBd73PwaQYDuEQbpJ6lMHpEhTQI=
+github.com/umegbewe/go-utmp v1.0.0/go.mod h1:QuH108mtJwTB0Rh2Y54gxnU/yPSIzN4vQ5sAw+NHXGU=
 golang.org/x/sys v0.45.0 h1:dO4czNzziLiiXplLQgBCEpCvXQ3dnkn0SdaZSYdQ+FY=
 golang.org/x/sys v0.45.0/go.mod h1:4GL1E5IUh+htKOUEOaiffhrAeqysfVGipDYzABqnCmw=

@@ -7,6 +7,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 type guestCPUStats struct {
@@ -50,13 +52,14 @@ func getGuestCPUStats() ([]guestCPUStats, error) {
 	defer f.Close()
 
 	out := []guestCPUStats{}
+	ticksPerSecond := linuxClockTicks()
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		line := scanner.Text()
 		if !strings.HasPrefix(line, "cpu") || strings.HasPrefix(line, "cpu ") {
 			continue
 		}
-		stat, ok, err := parseCPUStatLine(line)
+		stat, ok, err := parseCPUStatLine(line, ticksPerSecond)
 		if err != nil {
 			return nil, err
 		}
@@ -70,7 +73,18 @@ func getGuestCPUStats() ([]guestCPUStats, error) {
 	return out, nil
 }
 
-func parseCPUStatLine(line string) (guestCPUStats, bool, error) {
+func linuxClockTicks() uint64 {
+	const atClockTicks = 17 // Linux AT_CLKTCK
+	aux, _ := unix.Auxv()
+	for _, entry := range aux {
+		if entry[0] == atClockTicks && entry[1] > 0 {
+			return uint64(entry[1])
+		}
+	}
+	return 100 // Linux USER_HZ on the supported Go architectures.
+}
+
+func parseCPUStatLine(line string, ticksPerSecond uint64) (guestCPUStats, bool, error) {
 	fields := strings.Fields(line)
 	if len(fields) < 5 || len(fields[0]) <= 3 {
 		return guestCPUStats{}, false, nil
@@ -85,7 +99,7 @@ func parseCPUStatLine(line string) (guestCPUStats, bool, error) {
 		if err != nil {
 			return guestCPUStats{}, false, fmt.Errorf("parse cpu stat %q: %w", line, err)
 		}
-		values = append(values, v)
+		values = append(values, v/ticksPerSecond*1000+v%ticksPerSecond*1000/ticksPerSecond)
 	}
 	out := guestCPUStats{
 		Type:   "linux",

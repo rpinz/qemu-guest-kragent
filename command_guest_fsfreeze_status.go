@@ -4,8 +4,9 @@ import "encoding/json"
 
 func guestFsfreezeStatusCommand() commandDefinition {
 	return commandDefinition{
-		Name:   "guest-fsfreeze-status",
-		Handle: handleGuestFsfreezeStatus,
+		Name:           "guest-fsfreeze-status",
+		Handle:         handleGuestFsfreezeStatus,
+		SafeWhenFrozen: true,
 	}
 }
 

@@ -6,8 +6,9 @@ var fsfreezeThawFunc = fsfreezeThaw
 
 func guestFsfreezeThawCommand() commandDefinition {
 	return commandDefinition{
-		Name:   "guest-fsfreeze-thaw",
-		Handle: handleGuestFsfreezeThaw,
+		Name:           "guest-fsfreeze-thaw",
+		Handle:         handleGuestFsfreezeThaw,
+		SafeWhenFrozen: true,
 	}
 }
 

@@ -18,13 +18,12 @@ func TestHandleMessageGuestSyncDelimitedWritesDelimiter(t *testing.T) {
 
 	var out bytes.Buffer
 	bw := bufio.NewWriter(&out)
-	enc := json.NewEncoder(bw)
 	state := &agentState{freezeStatus: guestFsfreezeStatusThawed, execs: newExecRegistry()}
 
 	err := handleMessage(message{
 		Execute:   "guest-sync-delimited",
 		Arguments: json.RawMessage(`{"id":42}`),
-	}, state, bw, enc)
+	}, state, bw)
 	if err != nil {
 		t.Fatalf("handleMessage: %v", err)
 	}
@@ -50,10 +49,9 @@ func TestHandleMessageUnsupportedCommandEncodesError(t *testing.T) {
 
 	var out bytes.Buffer
 	bw := bufio.NewWriter(&out)
-	enc := json.NewEncoder(bw)
 	state := &agentState{freezeStatus: guestFsfreezeStatusThawed, execs: newExecRegistry()}
 
-	err := handleMessage(message{Execute: "does-not-exist"}, state, bw, enc)
+	err := handleMessage(message{Execute: "does-not-exist"}, state, bw)
 	if err != nil {
 		t.Fatalf("handleMessage: %v", err)
 	}
@@ -62,7 +60,7 @@ func TestHandleMessageUnsupportedCommandEncodesError(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
 		t.Fatalf("Unmarshal error envelope: %v", err)
 	}
-	if got, want := env.Err.Class, "GenericError"; got != want {
+	if got, want := env.Err.Class, "CommandNotFound"; got != want {
 		t.Fatalf("error class = %q, want %q", got, want)
 	}
 	if !strings.Contains(env.Err.Desc, "unsupported command") {
@@ -87,13 +85,12 @@ func TestHandleMessageGuestShutdownWritesNoSuccessResponse(t *testing.T) {
 
 	var out bytes.Buffer
 	bw := bufio.NewWriter(&out)
-	enc := json.NewEncoder(bw)
 	state := &agentState{freezeStatus: guestFsfreezeStatusThawed, execs: newExecRegistry()}
 
 	err := handleMessage(message{
 		Execute:   "guest-shutdown",
 		Arguments: json.RawMessage(`{"mode":"reboot"}`),
-	}, state, bw, enc)
+	}, state, bw)
 	if err != nil {
 		t.Fatalf("handleMessage: %v", err)
 	}
@@ -135,6 +132,29 @@ func TestSupportedCommandsGuestShutdownNoSuccessResponse(t *testing.T) {
 	}
 	if !seenSync {
 		t.Fatal("guest-sync missing from supported commands")
+	}
+}
+
+func TestFrozenCommandAvailability(t *testing.T) {
+	state := &agentState{freezeStatus: guestFsfreezeStatusFrozen}
+	result, err := dispatchMessage(message{Execute: "guest-info"}, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enabled := map[string]bool{}
+	for _, cmd := range result.Response.(guestInfo).SupportedCommands {
+		enabled[cmd.Name] = cmd.Enabled
+	}
+	if !enabled["guest-ping"] || !enabled["guest-fsfreeze-thaw"] ||
+		enabled["guest-get-time"] || enabled["guest-fsfreeze-freeze-list"] {
+		t.Fatalf("command availability while frozen: %v", enabled)
+	}
+	if _, err := dispatchMessage(message{Execute: "guest-get-time"}, state); err == nil {
+		t.Fatal("guest-get-time ran while frozen")
+	}
+	state.freezeStatus = guestFsfreezeStatusThawed
+	if _, err := dispatchMessage(message{Execute: "guest-get-time"}, state); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -181,9 +201,7 @@ func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
 func TestHandleMessageEncodeFailureBubblesUp(t *testing.T) {
 	state := &agentState{freezeStatus: guestFsfreezeStatusThawed, execs: newExecRegistry()}
 	bw := bufio.NewWriterSize(failingWriter{err: errors.New("write-fail")}, 1)
-	enc := json.NewEncoder(bw)
-
-	err := handleMessage(message{Execute: "guest-ping"}, state, bw, enc)
+	err := handleMessage(message{Execute: "guest-ping"}, state, bw)
 	if err == nil || !strings.Contains(err.Error(), "write-fail") {
 		t.Fatalf("error = %v, want write-fail", err)
 	}
@@ -201,10 +219,9 @@ func TestHandleMessageNoSuccessResponseStillFlushes(t *testing.T) {
 
 	var out bytes.Buffer
 	bw := bufio.NewWriter(&out)
-	enc := json.NewEncoder(bw)
 	state := &agentState{freezeStatus: guestFsfreezeStatusThawed, execs: newExecRegistry()}
 
-	err := handleMessage(message{Execute: "guest-shutdown", Arguments: json.RawMessage(`{}`)}, state, bw, enc)
+	err := handleMessage(message{Execute: "guest-shutdown", Arguments: json.RawMessage(`{}`)}, state, bw)
 	if err != nil {
 		t.Fatalf("handleMessage: %v", err)
 	}

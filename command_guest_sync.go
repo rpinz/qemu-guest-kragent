@@ -4,8 +4,10 @@ import "encoding/json"
 
 func guestSyncCommand() commandDefinition {
 	return commandDefinition{
-		Name:   "guest-sync",
-		Handle: handleGuestSync,
+		Name:           "guest-sync",
+		Handle:         handleGuestSync,
+		AcceptsArgs:    true,
+		SafeWhenFrozen: true,
 	}
 }
 

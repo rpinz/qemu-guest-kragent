@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	osuser "os/user"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -36,14 +35,14 @@ func TestRunGuestFstrimCollectsPerMountResults(t *testing.T) {
 	guestFstrimMountsProvider = func() ([]mountEntry, error) {
 		return []mountEntry{{fsFile: "/ok"}, {fsFile: "/bad"}}, nil
 	}
-	guestFstrimOnMount = func(path string, minimum int64) (int64, error) {
+	guestFstrimOnMount = func(path string, minimum int64) (int64, int64, error) {
 		if path == "/ok" {
 			if minimum != 4096 {
-				return 0, fmt.Errorf("unexpected minimum %d", minimum)
+				return 0, 0, fmt.Errorf("unexpected minimum %d", minimum)
 			}
-			return 123, nil
+			return 123, 8192, nil
 		}
-		return 0, errors.New("trim failed")
+		return 0, 0, errors.New("trim failed")
 	}
 
 	resp, err := runGuestFstrim(4096)
@@ -56,11 +55,11 @@ func TestRunGuestFstrimCollectsPerMountResults(t *testing.T) {
 	if resp.Paths[0].Trimmed == nil || *resp.Paths[0].Trimmed != 123 {
 		t.Fatalf("trimmed = %#v, want 123", resp.Paths[0].Trimmed)
 	}
-	if resp.Paths[0].Minimum == nil || *resp.Paths[0].Minimum != 4096 {
-		t.Fatalf("minimum = %#v, want 4096", resp.Paths[0].Minimum)
+	if resp.Paths[0].Minimum == nil || *resp.Paths[0].Minimum != 8192 {
+		t.Fatalf("minimum = %#v, want effective minimum of 8192", resp.Paths[0].Minimum)
 	}
-	if resp.Paths[1].Error == "" {
-		t.Fatal("expected error on second mount")
+	if resp.Paths[1].Error == "" || resp.Paths[1].Minimum != nil {
+		t.Fatalf("failed trim = %#v, want error without effective minimum", resp.Paths[1])
 	}
 }
 
@@ -80,20 +79,21 @@ func TestRunFstrimOnMountSyscallPaths(t *testing.T) {
 	guestFstrimOpen = os.Open
 	guestFstrimIoctl = func(_ uintptr, r *fstrimRange) syscall.Errno {
 		r.Len = 8192
+		r.Minlen = 4096
 		return 0
 	}
-	trimmed, err := runFstrimOnMount(tmp, 512)
+	trimmed, minimum, err := runFstrimOnMount(tmp, 512)
 	if err != nil {
 		t.Fatalf("runFstrimOnMount success path: %v", err)
 	}
-	if trimmed != 8192 {
-		t.Fatalf("trimmed = %d, want 8192", trimmed)
+	if trimmed != 8192 || minimum != 4096 {
+		t.Fatalf("trimmed, minimum = %d, %d; want 8192, 4096", trimmed, minimum)
 	}
 
 	guestFstrimIoctl = func(uintptr, *fstrimRange) syscall.Errno {
 		return syscall.EPERM
 	}
-	if _, err := runFstrimOnMount(tmp, 0); err == nil {
+	if _, _, err := runFstrimOnMount(tmp, 0); err == nil {
 		t.Fatal("expected syscall error")
 	}
 }
@@ -177,6 +177,13 @@ func TestGetGuestDisksAndBlockDeviceSizeBytes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sysBlock, "sr0", "size"), []byte("not-a-number\n"), 0o644); err != nil {
 		t.Fatalf("WriteFile sr0: %v", err)
 	}
+	partition := filepath.Join(sysBlock, "sda", "sda1")
+	if err := os.Mkdir(partition, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(partition, "partition"), []byte("1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	guestSysBlockPath = sysBlock
 	guestReadDir = os.ReadDir
@@ -186,8 +193,10 @@ func TestGetGuestDisksAndBlockDeviceSizeBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("getGuestDisks: %v", err)
 	}
-	if len(disks) != 1 || disks[0].Name != "/dev/sda" {
-		t.Fatalf("disks = %#v, want only /dev/sda", disks)
+	if len(disks) != 2 || disks[0].Name != "/dev/sda" || disks[0].Partition ||
+		disks[1].Name != "/dev/sda1" || !disks[1].Partition ||
+		len(disks[1].Dependencies) != 1 || disks[1].Dependencies[0] != "/dev/sda" {
+		t.Fatalf("disks = %#v, want /dev/sda and its partition /dev/sda1", disks)
 	}
 
 	if got, err := blockDeviceSizeBytes("sda"); err != nil || got != 4096 {
@@ -221,7 +230,8 @@ func TestGetGuestFilesystemInfoPaths(t *testing.T) {
 		if path == "/skip" {
 			return errors.New("boom")
 		}
-		st.Bsize = 4
+		st.Bsize = 16
+		st.Frsize = 4
 		st.Blocks = 10
 		st.Bfree = 3
 		st.Bavail = 2
@@ -282,42 +292,6 @@ func TestGetGuestLoadAverageFromCustomFile(t *testing.T) {
 	}
 }
 
-func TestDiscoverGuestUsersFromSources(t *testing.T) {
-	prevGetenv := guestUsersGetenv
-	prevCurrent := guestUsersCurrent
-	t.Cleanup(func() {
-		guestUsersGetenv = prevGetenv
-		guestUsersCurrent = prevCurrent
-	})
-
-	guestUsersGetenv = func(key string) string {
-		if key == "USER" {
-			return " bean "
-		}
-		return ""
-	}
-	guestUsersCurrent = func() (*osuser.User, error) {
-		return &osuser.User{Username: "barista"}, nil
-	}
-	users, err := discoverGuestUsers()
-	if err != nil {
-		t.Fatalf("discoverGuestUsers: %v", err)
-	}
-	if len(users) != 2 || users[0].User != "barista" || users[1].User != "bean" {
-		t.Fatalf("users = %#v, want sorted [barista bean]", users)
-	}
-
-	guestUsersGetenv = func(string) string { return "" }
-	guestUsersCurrent = func() (*osuser.User, error) { return nil, errors.New("no user") }
-	users, err = discoverGuestUsers()
-	if err != nil {
-		t.Fatalf("discoverGuestUsers fallback: %v", err)
-	}
-	if len(users) != 1 || users[0].User != "unknown" {
-		t.Fatalf("users fallback = %#v, want unknown", users)
-	}
-}
-
 func TestGetGuestNetworkRoutesFromFiles(t *testing.T) {
 	prevV4 := guestIPv4RoutePath
 	prevV6 := guestIPv6RoutePath
@@ -356,6 +330,14 @@ func TestGetGuestNetworkRoutesFromFiles(t *testing.T) {
 	}
 	if len(routes) != 1 || routes[0].Version != 4 {
 		t.Fatalf("routes without v6 = %#v", routes)
+	}
+
+	if err := os.WriteFile(v4, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	routes, err = getGuestNetworkRoutes()
+	if err != nil || routes == nil || len(routes) != 0 {
+		t.Fatalf("routes without entries = %#v, %v; want a non-nil empty array", routes, err)
 	}
 
 	guestIPv6RoutePath = dir // existing directory, open succeeds, parse fails
@@ -428,16 +410,6 @@ func TestCommandHandlersErrorPaths(t *testing.T) {
 	}
 	if _, err := handleGuestShutdown([]byte(`{`), state); err == nil {
 		t.Fatal("expected handleGuestShutdown argument parse error")
-	}
-}
-
-func TestGetGuestDevicesDirect(t *testing.T) {
-	devs, err := getGuestDevices()
-	if err != nil {
-		t.Fatalf("getGuestDevices: %v", err)
-	}
-	if len(devs) != 0 {
-		t.Fatalf("devices = %#v, want empty", devs)
 	}
 }
 

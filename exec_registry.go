@@ -3,14 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -26,11 +25,42 @@ const (
 )
 
 type execArgs struct {
-	Path          string   `json:"path"`
-	Arg           []string `json:"arg,omitempty"`
-	Env           []string `json:"env,omitempty"`
-	InputData     string   `json:"input-data,omitempty"`
-	CaptureOutput bool     `json:"capture-output,omitempty"`
+	Path          string          `json:"path"`
+	Arg           []string        `json:"arg,omitempty"`
+	Env           []string        `json:"env,omitempty"`
+	InputData     string          `json:"input-data,omitempty"`
+	CaptureOutput execCaptureMode `json:"capture-output,omitempty"`
+}
+
+type execCaptureMode string
+
+const (
+	captureNone      execCaptureMode = "none"
+	captureStdout    execCaptureMode = "stdout"
+	captureStderr    execCaptureMode = "stderr"
+	captureSeparated execCaptureMode = "separated"
+	captureMerged    execCaptureMode = "merged"
+)
+
+func (m *execCaptureMode) UnmarshalJSON(raw []byte) error {
+	switch string(raw) {
+	case "true":
+		*m = captureSeparated
+	case "false":
+		*m = captureNone
+	default:
+		var mode string
+		if err := json.Unmarshal(raw, &mode); err != nil {
+			return err
+		}
+		switch execCaptureMode(mode) {
+		case captureNone, captureStdout, captureStderr, captureSeparated, captureMerged:
+			*m = execCaptureMode(mode)
+		default:
+			return fmt.Errorf("unknown capture-output mode %q", mode)
+		}
+	}
+	return nil
 }
 
 type execRegistry struct {
@@ -40,11 +70,10 @@ type execRegistry struct {
 }
 
 type execResult struct {
-	capture      bool
+	capture      execCaptureMode
 	exited       bool
 	exit         int
 	signal       int
-	timedOut     bool
 	out          []byte
 	err          []byte
 	outTruncated bool
@@ -107,18 +136,19 @@ func (r *execRegistry) start(args execArgs) (map[string]any, error) {
 
 	cmd := exec.Command(args.Path, args.Arg...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if len(args.Env) > 0 {
-		cmd.Env = append(os.Environ(), args.Env...)
-	}
+	cmd.Env = args.Env
 
 	stdout := &cappedBuffer{limit: execOutputMaxBytes}
 	stderr := &cappedBuffer{limit: execOutputMaxBytes}
-	if args.CaptureOutput {
+	switch args.CaptureOutput {
+	case captureStdout:
 		cmd.Stdout = stdout
+	case captureStderr:
 		cmd.Stderr = stderr
-	} else {
-		cmd.Stdout = io.Discard
-		cmd.Stderr = io.Discard
+	case captureSeparated:
+		cmd.Stdout, cmd.Stderr = stdout, stderr
+	case captureMerged:
+		cmd.Stdout, cmd.Stderr = stdout, stdout
 	}
 
 	if args.InputData != "" {
@@ -132,12 +162,10 @@ func (r *execRegistry) start(args execArgs) (map[string]any, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	var timedOut atomic.Bool
 	var killTimer *time.Timer
 	if r.maxRuntime > 0 {
 		proc := cmd.Process
 		killTimer = time.AfterFunc(r.maxRuntime, func() {
-			timedOut.Store(true)
 			_ = syscall.Kill(-proc.Pid, syscall.SIGKILL)
 			_ = proc.Kill()
 		})
@@ -169,14 +197,9 @@ func (r *execRegistry) start(args execArgs) (map[string]any, error) {
 		defer r.mu.Unlock()
 
 		res.exited = true
-		res.timedOut = timedOut.Load()
 		res.doneAt = time.Now()
-		if res.capture {
-			res.out = append([]byte(nil), stdout.Bytes()...)
-			res.err = append([]byte(nil), stderr.Bytes()...)
-			res.outTruncated = stdout.Truncated()
-			res.errTruncated = stderr.Truncated()
-		}
+		res.out, res.err = stdout.Bytes(), stderr.Bytes()
+		res.outTruncated, res.errTruncated = stdout.Truncated(), stderr.Truncated()
 		if ps := cmd.ProcessState; ps != nil {
 			if ws, ok := ps.Sys().(syscall.WaitStatus); ok {
 				if ws.Signaled() {
@@ -205,6 +228,7 @@ func (r *execRegistry) status(pid int) (map[string]any, error) {
 	if !res.exited {
 		return map[string]any{"exited": false}, nil
 	}
+	delete(r.results, pid)
 
 	out := map[string]any{
 		"exited": true,
@@ -214,13 +238,12 @@ func (r *execRegistry) status(pid int) (map[string]any, error) {
 	} else {
 		out["exitcode"] = res.exit
 	}
-	if res.timedOut {
-		out["timed-out"] = true
-	}
-	if res.capture {
+	if res.capture == captureStdout || res.capture == captureSeparated || res.capture == captureMerged {
 		out["out-data"] = base64.StdEncoding.EncodeToString(res.out)
-		out["err-data"] = base64.StdEncoding.EncodeToString(res.err)
 		out["out-truncated"] = res.outTruncated
+	}
+	if res.capture == captureStderr || res.capture == captureSeparated {
+		out["err-data"] = base64.StdEncoding.EncodeToString(res.err)
 		out["err-truncated"] = res.errTruncated
 	}
 	return out, nil

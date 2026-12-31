@@ -7,7 +7,6 @@ import (
 
 func TestHandlerProviderErrorPaths(t *testing.T) {
 	prevCPU := guestCPUStatsProvider
-	prevDev := guestDevicesProvider
 	prevDisks := guestDisksProvider
 	prevDiskstats := guestDiskStatsProvider
 	prevFS := guestFSInfoProvider
@@ -17,7 +16,6 @@ func TestHandlerProviderErrorPaths(t *testing.T) {
 	prevUsers := guestUsersProvider
 	t.Cleanup(func() {
 		guestCPUStatsProvider = prevCPU
-		guestDevicesProvider = prevDev
 		guestDisksProvider = prevDisks
 		guestDiskStatsProvider = prevDiskstats
 		guestFSInfoProvider = prevFS
@@ -30,10 +28,6 @@ func TestHandlerProviderErrorPaths(t *testing.T) {
 	guestCPUStatsProvider = func() ([]guestCPUStats, error) { return nil, errors.New("boom") }
 	if _, err := handleGuestGetCPUStats(nil, nil); err == nil {
 		t.Fatal("expected cpu stats provider error")
-	}
-	guestDevicesProvider = func() ([]guestDeviceInfo, error) { return nil, errors.New("boom") }
-	if _, err := handleGuestGetDevices(nil, nil); err == nil {
-		t.Fatal("expected devices provider error")
 	}
 	guestDisksProvider = func() ([]guestDiskInfo, error) { return nil, errors.New("boom") }
 	if _, err := handleGuestGetDisks(nil, nil); err == nil {

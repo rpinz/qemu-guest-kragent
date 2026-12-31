@@ -39,8 +39,11 @@ func TestExecStartEnforcesRuntimeTimeout(t *testing.T) {
 			t.Fatalf("status: %v", err)
 		}
 		if exited, _ := status["exited"].(bool); exited {
-			if timedOut, _ := status["timed-out"].(bool); !timedOut {
-				t.Fatalf("timed-out = %v, want true", timedOut)
+			if status["signal"] != 9 {
+				t.Fatalf("timeout status = %v, want SIGKILL", status)
+			}
+			if _, ok := status["timed-out"]; ok {
+				t.Fatalf("non-QAPI timeout member in %v", status)
 			}
 			return
 		}
@@ -58,7 +61,7 @@ func TestExecStartCaptureAndStderrOutput(t *testing.T) {
 	ret, err := reg.start(execArgs{
 		Path:          "/bin/sh",
 		Arg:           []string{"-c", "printf out && printf err >&2"},
-		CaptureOutput: true,
+		CaptureOutput: captureSeparated,
 	})
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -93,7 +96,7 @@ func TestExecStatusSignalAndTruncationFields(t *testing.T) {
 
 	reg := newExecRegistry()
 	reg.results[9] = &execResult{
-		capture:      true,
+		capture:      captureSeparated,
 		exited:       true,
 		signal:       9,
 		out:          []byte("a"),

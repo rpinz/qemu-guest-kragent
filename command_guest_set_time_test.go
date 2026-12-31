@@ -10,15 +10,23 @@ import (
 func TestHandleGuestSetTimeUsesProvidedTime(t *testing.T) {
 	prevNow := guestSetTimeNow
 	prevSet := guestSetRealtimeClock
+	prevWriteRTC := guestWriteRTC
 	t.Cleanup(func() {
 		guestSetTimeNow = prevNow
 		guestSetRealtimeClock = prevSet
+		guestWriteRTC = prevWriteRTC
 	})
 
 	var calledWith int64
-	guestSetTimeNow = func() time.Time { return time.Unix(10, 20).UTC() }
+	now := time.Unix(10, 20).UTC()
+	guestSetTimeNow = func() time.Time { return now }
 	guestSetRealtimeClock = func(nanos int64) error {
 		calledWith = nanos
+		return nil
+	}
+	var rtcTime time.Time
+	guestWriteRTC = func(got time.Time) error {
+		rtcTime = got
 		return nil
 	}
 
@@ -32,22 +40,36 @@ func TestHandleGuestSetTimeUsesProvidedTime(t *testing.T) {
 	if got, want := calledWith, int64(123); got != want {
 		t.Fatalf("set time argument = %d, want %d", got, want)
 	}
+	if !rtcTime.Equal(now) {
+		t.Fatalf("RTC time = %v, want %v", rtcTime, now)
+	}
 }
 
-func TestHandleGuestSetTimeUsesCurrentTimeWhenMissing(t *testing.T) {
+func TestHandleGuestSetTimeUsesRTCWhenMissing(t *testing.T) {
 	prevNow := guestSetTimeNow
 	prevSet := guestSetRealtimeClock
+	prevReadRTC := guestReadRTC
+	prevWriteRTC := guestWriteRTC
 	t.Cleanup(func() {
 		guestSetTimeNow = prevNow
 		guestSetRealtimeClock = prevSet
+		guestReadRTC = prevReadRTC
+		guestWriteRTC = prevWriteRTC
 	})
 
 	now := time.Unix(88, 99).UTC()
+	rtcTime := time.Unix(77, 66).UTC()
 	guestSetTimeNow = func() time.Time { return now }
+	guestReadRTC = func() (int64, error) { return rtcTime.UnixNano(), nil }
 
 	var calledWith int64
 	guestSetRealtimeClock = func(nanos int64) error {
 		calledWith = nanos
+		return nil
+	}
+	var writtenRTC time.Time
+	guestWriteRTC = func(got time.Time) error {
+		writtenRTC = got
 		return nil
 	}
 
@@ -55,8 +77,53 @@ func TestHandleGuestSetTimeUsesCurrentTimeWhenMissing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handleGuestSetTime: %v", err)
 	}
-	if got, want := calledWith, now.UnixNano(); got != want {
+	if got, want := calledWith, rtcTime.UnixNano(); got != want {
 		t.Fatalf("set time argument = %d, want %d", got, want)
+	}
+	if !writtenRTC.Equal(now) {
+		t.Fatalf("RTC time = %v, want %v", writtenRTC, now)
+	}
+}
+
+func TestHandleGuestSetTimePropagatesRTCReadError(t *testing.T) {
+	prevReadRTC := guestReadRTC
+	prevSet := guestSetRealtimeClock
+	t.Cleanup(func() {
+		guestReadRTC = prevReadRTC
+		guestSetRealtimeClock = prevSet
+	})
+
+	guestReadRTC = func() (int64, error) { return 0, errors.New("RTC unavailable") }
+	setCalled := false
+	guestSetRealtimeClock = func(int64) error {
+		setCalled = true
+		return nil
+	}
+
+	if _, err := handleGuestSetTime(json.RawMessage(`{}`), nil); err == nil {
+		t.Fatal("expected RTC read error")
+	}
+	if setCalled {
+		t.Fatal("system time should not be set when RTC read fails")
+	}
+}
+
+func TestHandleGuestSetTimePropagatesRTCWriteError(t *testing.T) {
+	prevNow := guestSetTimeNow
+	prevSet := guestSetRealtimeClock
+	prevWriteRTC := guestWriteRTC
+	t.Cleanup(func() {
+		guestSetTimeNow = prevNow
+		guestSetRealtimeClock = prevSet
+		guestWriteRTC = prevWriteRTC
+	})
+
+	guestSetTimeNow = func() time.Time { return time.Unix(1, 0).UTC() }
+	guestSetRealtimeClock = func(int64) error { return nil }
+	guestWriteRTC = func(time.Time) error { return errors.New("RTC write failed") }
+
+	if _, err := handleGuestSetTime(json.RawMessage(`{"time":123}`), nil); err == nil {
+		t.Fatal("expected RTC write error")
 	}
 }
 

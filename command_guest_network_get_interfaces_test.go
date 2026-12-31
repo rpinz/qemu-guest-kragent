@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net"
 	"testing"
@@ -90,6 +91,10 @@ func TestHandleGuestNetworkGetInterfacesAddressError(t *testing.T) {
 	if len(ifaces[0].Addrs) != 0 {
 		t.Fatalf("addresses = %#v, want empty list on address lookup error", ifaces[0].Addrs)
 	}
+	raw, err := json.Marshal(ifaces[0])
+	if err != nil || string(raw) != `{"name":"eth0"}` {
+		t.Fatalf("interface without addresses = %s, %v", raw, err)
+	}
 }
 
 func TestWireAddrFromGo(t *testing.T) {
@@ -99,7 +104,10 @@ func TestWireAddrFromGo(t *testing.T) {
 		IP:   net.ParseIP("192.0.2.8"),
 		Mask: net.CIDRMask(24, 32),
 	}
-	wire := wireAddrFromGo(addr)
+	wire, ok := wireAddrFromGo(addr)
+	if !ok {
+		t.Fatal("valid IPv4 prefix rejected")
+	}
 	if got, want := wire.Type, "ipv4"; got != want {
 		t.Fatalf("type = %q, want %q", got, want)
 	}
@@ -116,19 +124,14 @@ func (a customAddr) String() string  { return string(a) }
 func TestWireAddrFromGoNonIPAndInvalidMask(t *testing.T) {
 	t.Parallel()
 
-	wire := wireAddrFromGo(customAddr("opaque-addr"))
-	if wire.Addr != "opaque-addr" {
-		t.Fatalf("addr = %q, want opaque-addr", wire.Addr)
+	if _, ok := wireAddrFromGo(customAddr("opaque-addr")); ok {
+		t.Fatal("unexpected non-IP address")
 	}
 	bad := &net.IPNet{
 		IP:   net.ParseIP("2001:db8::1"),
 		Mask: net.IPMask{0xff, 0x0f},
 	}
-	wire = wireAddrFromGo(bad)
-	if wire.Type != "ipv6" {
-		t.Fatalf("type = %q, want ipv6", wire.Type)
-	}
-	if wire.Prefix != 0 {
-		t.Fatalf("prefix = %d, want 0 for invalid mask", wire.Prefix)
+	if _, ok := wireAddrFromGo(bad); ok {
+		t.Fatal("unexpected address with invalid mask")
 	}
 }

@@ -3,14 +3,14 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
+	"log"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
 type shutdownArgs struct {
-	Mode string `json:"mode,omitempty"`
+	Mode *string `json:"mode,omitempty"`
 }
 
 var guestShutdownDelay = 250 * time.Millisecond
@@ -18,8 +18,9 @@ var guestShutdownReboot = unix.Reboot
 
 func guestShutdownCommand() commandDefinition {
 	return commandDefinition{
-		Name:   "guest-shutdown",
-		Handle: handleGuestShutdown,
+		Name:        "guest-shutdown",
+		Handle:      handleGuestShutdown,
+		AcceptsArgs: true,
 	}
 }
 
@@ -36,8 +37,12 @@ func handleShutdown(raw json.RawMessage) error {
 		return err
 	}
 	var rebootCmd int
-	switch args.Mode {
-	case "", "powerdown":
+	mode := "powerdown"
+	if args.Mode != nil {
+		mode = *args.Mode
+	}
+	switch mode {
+	case "powerdown":
 		rebootCmd = unix.LINUX_REBOOT_CMD_POWER_OFF
 	case "reboot":
 		rebootCmd = unix.LINUX_REBOOT_CMD_RESTART
@@ -47,11 +52,12 @@ func handleShutdown(raw json.RawMessage) error {
 		return errors.New("invalid shutdown mode")
 	}
 
-	if guestShutdownDelay > 0 {
-		time.Sleep(guestShutdownDelay)
-	}
-	if err := guestShutdownReboot(rebootCmd); err != nil {
-		return fmt.Errorf("reboot for mode %q failed: %w", args.Mode, err)
-	}
+	delay, reboot := guestShutdownDelay, guestShutdownReboot
+	go func() {
+		time.Sleep(delay)
+		if err := reboot(rebootCmd); err != nil {
+			log.Printf("guest-shutdown %s: %v", mode, err)
+		}
+	}()
 	return nil
 }

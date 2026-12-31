@@ -29,17 +29,19 @@ func TestFreezeMountPointsRollsBackOnFreezeError(t *testing.T) {
 	}
 
 	callIdx := 0
-	requests := make([]uintptr, 0, 3)
+	requests := make([]uintptr, 0, 4)
 	fsfreezeIoctl = func(_ uintptr, request uintptr) error {
 		callIdx++
 		requests = append(requests, request)
 		switch callIdx {
 		case 1:
-			return nil // freeze m1
+			return nil // freeze m2
 		case 2:
-			return syscall.EIO // freeze m2 fails
+			return syscall.EIO // freeze m1 fails
 		case 3:
-			return nil // rollback thaw m1
+			return nil // rollback thaw m2
+		case 4:
+			return syscall.EINVAL
 		default:
 			t.Fatalf("unexpected ioctl call %d", callIdx)
 			return nil
@@ -53,8 +55,8 @@ func TestFreezeMountPointsRollsBackOnFreezeError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected freezeMountPoints error")
 	}
-	if len(requests) != 3 {
-		t.Fatalf("ioctl calls = %d, want 3", len(requests))
+	if len(requests) != 4 {
+		t.Fatalf("ioctl calls = %d, want 4", len(requests))
 	}
 	if got, want := requests[0], uintptr(ioctlFIFREEZE); got != want {
 		t.Fatalf("request[0] = %#x, want %#x", got, want)
@@ -87,12 +89,15 @@ func TestFreezeMountPointsRollsBackOnOpenError(t *testing.T) {
 	requests := make([]uintptr, 0, 2)
 	fsfreezeIoctl = func(_ uintptr, request uintptr) error {
 		requests = append(requests, request)
+		if request == ioctlFITHAW {
+			return syscall.EINVAL
+		}
 		return nil
 	}
 
 	_, err := freezeMountPoints([]mountEntry{
-		{fsFile: m1},
 		{fsFile: missing},
+		{fsFile: m1},
 	})
 	if err == nil {
 		t.Fatal("expected freezeMountPoints error")
@@ -141,8 +146,18 @@ func TestFsfreezeWrapperFunctions(t *testing.T) {
 	fsfreezeOpen = os.Open
 	fsfreezeClose = func(f *os.File) error { return f.Close() }
 	ops := make([]uintptr, 0, 8)
+	thawCalls := 0
 	fsfreezeIoctl = func(_ uintptr, req uintptr) error {
 		ops = append(ops, req)
+		if req == ioctlFITHAW {
+			thawCalls++
+			switch thawCalls {
+			case 3, 5:
+				return syscall.EINVAL
+			case 6, 7:
+				return syscall.EOPNOTSUPP
+			}
+		}
 		return nil
 	}
 
@@ -154,6 +169,9 @@ func TestFsfreezeWrapperFunctions(t *testing.T) {
 	}
 	if count, err := fsfreezeThaw(); err != nil || count != 2 {
 		t.Fatalf("fsfreezeThaw = (%d, %v), want (2, nil)", count, err)
+	}
+	if count, err := fsfreezeThaw(); err != nil || count != 0 {
+		t.Fatalf("fsfreezeThaw already thawed = (%d, %v), want (0, nil)", count, err)
 	}
 
 	if len(ops) < 5 {
@@ -192,6 +210,10 @@ func TestGetMountPointsParsesAndFilters(t *testing.T) {
 	if err := os.WriteFile(spec, []byte("x"), 0o644); err != nil {
 		t.Fatalf("WriteFile(spec): %v", err)
 	}
+	dmSpec := filepath.Join(dir, "dm-1")
+	if err := os.WriteFile(dmSpec, []byte("x"), 0o644); err != nil {
+		t.Fatalf("WriteFile(dmSpec): %v", err)
+	}
 
 	symlinkSpec := filepath.Join(dir, "devB")
 	if err := os.Symlink("/dev/dm-0", symlinkSpec); err != nil {
@@ -201,6 +223,7 @@ func TestGetMountPointsParsesAndFilters(t *testing.T) {
 	content := strings.Join([]string{
 		spec + " /mnt/a ext4 rw 0 0",
 		spec + " /mnt/dup ext4 rw 0 0",
+		dmSpec + " /mnt/dm ext4 rw 0 0",
 		"/dev/loop1 /mnt/loop ext4 rw 0 0",
 		symlinkSpec + " /mnt/symlink ext4 rw 0 0",
 		"tmpfs /mnt/tmp tmpfs rw 0 0",
@@ -209,18 +232,29 @@ func TestGetMountPointsParsesAndFilters(t *testing.T) {
 		t.Fatalf("WriteFile(mounts): %v", err)
 	}
 	fsfreezeMountsPath = mountsFile
-	fsfreezeLstat = os.Lstat
+	fsfreezeLstat = func(path string) (os.FileInfo, error) {
+		if path == "/dev/loop1" {
+			path = spec
+		}
+		return os.Lstat(path)
+	}
 	fsfreezeReadlink = os.Readlink
 
 	mounts, err := getMountPoints()
 	if err != nil {
 		t.Fatalf("getMountPoints: %v", err)
 	}
-	if len(mounts) != 1 {
-		t.Fatalf("mounts = %#v, want single filtered mount", mounts)
+	if len(mounts) != 5 {
+		t.Fatalf("mounts = %#v, want five mounts including bind, loop and device-mapper mounts", mounts)
 	}
 	if mounts[0].fsFile != "/mnt/a" {
 		t.Fatalf("mountpoint = %q, want /mnt/a", mounts[0].fsFile)
+	}
+	if mounts[1].fsFile != "/mnt/dup" {
+		t.Fatalf("mountpoint = %q, want /mnt/dup", mounts[1].fsFile)
+	}
+	if mounts[2].fsFile != "/mnt/dm" || mounts[3].fsFile != "/mnt/loop" || mounts[4].fsFile != "/mnt/symlink" {
+		t.Fatalf("mounts = %#v, want /mnt/dm, /mnt/loop and /mnt/symlink", mounts[2:])
 	}
 }
 
@@ -359,8 +393,8 @@ func TestFreezeMountPointsSpecialErrorBranches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("freezeMountPoints busy/eopnotsupp: %v", err)
 	}
-	if count != 1 {
-		t.Fatalf("count = %d, want 1", count)
+	if count != 0 {
+		t.Fatalf("count = %d, want 0 for busy and unsupported mounts", count)
 	}
 
 	call := 0
@@ -431,12 +465,7 @@ func TestWithFreezeRollbackErrBranches(t *testing.T) {
 	}
 	fsfreezeOpen = os.Open
 	fsfreezeClose = func(f *os.File) error { return f.Close() }
-	fsfreezeIoctl = func(_ uintptr, req uintptr) error {
-		if req == ioctlFITHAW {
-			return nil
-		}
-		return nil
-	}
+	fsfreezeIoctl = func(_ uintptr, _ uintptr) error { return syscall.EINVAL }
 	baseErr := errors.New("base")
 	if got := withFreezeRollbackErr([]string{path}, baseErr); got != baseErr {
 		t.Fatalf("withFreezeRollbackErr rollback success = %v, want base err", got)
@@ -461,7 +490,12 @@ func TestFsfreezeCloseErrorBranches(t *testing.T) {
 	}
 	fsfreezeOpen = os.Open
 	fsfreezeClose = func(*os.File) error { return errors.New("close failed") }
-	fsfreezeIoctl = func(_ uintptr, _ uintptr) error { return nil }
+	fsfreezeIoctl = func(_ uintptr, req uintptr) error {
+		if req == ioctlFITHAW {
+			return syscall.EINVAL
+		}
+		return nil
+	}
 	fsfreezeMountsProvider = func() ([]mountEntry, error) { return []mountEntry{{fsFile: path}}, nil }
 	if _, err := freezeMountPoints([]mountEntry{{fsFile: path}}); err == nil {
 		t.Fatal("expected freeze close error")
@@ -474,7 +508,7 @@ func TestFsfreezeCloseErrorBranches(t *testing.T) {
 	}
 }
 
-func TestFsfreezeFreezeListAllMountsWhenEmptyArgument(t *testing.T) {
+func TestFsfreezeFreezeListDistinguishesOmittedAndEmpty(t *testing.T) {
 	prevMounts := fsfreezeMountsProvider
 	prevOpen := fsfreezeOpen
 	prevClose := fsfreezeClose
@@ -501,6 +535,9 @@ func TestFsfreezeFreezeListAllMountsWhenEmptyArgument(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("count = %d, want 1", count)
+	}
+	if count, err := fsfreezeFreezeList([]string{}); err != nil || count != 0 {
+		t.Fatalf("explicit empty mount list = (%d, %v), want (0, nil)", count, err)
 	}
 }
 

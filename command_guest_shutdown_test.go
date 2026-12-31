@@ -2,8 +2,8 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -41,7 +41,7 @@ func TestHandleShutdownCallsReboot(t *testing.T) {
 	}
 }
 
-func TestHandleShutdownReturnsRebootError(t *testing.T) {
+func TestHandleShutdownDoesNotWaitForReboot(t *testing.T) {
 	prevDelay := guestShutdownDelay
 	prevReboot := guestShutdownReboot
 	t.Cleanup(func() {
@@ -50,9 +50,21 @@ func TestHandleShutdownReturnsRebootError(t *testing.T) {
 	})
 
 	guestShutdownDelay = 0
-	guestShutdownReboot = func(int) error { return errors.New("boom") }
-	if err := handleShutdown(json.RawMessage(`{"mode":"reboot"}`)); err == nil {
-		t.Fatal("expected reboot failure")
+	release := make(chan struct{})
+	defer close(release)
+	guestShutdownReboot = func(int) error {
+		<-release
+		return nil
+	}
+	result := make(chan error, 1)
+	go func() { result <- handleShutdown(json.RawMessage(`{"mode":"reboot"}`)) }()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("shutdown request blocked waiting for reboot")
 	}
 }
 

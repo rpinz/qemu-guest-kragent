@@ -26,17 +26,17 @@ func TestHandleGuestGetCPUStats(t *testing.T) {
 func TestParseCPUStatLine(t *testing.T) {
 	t.Parallel()
 
-	got, ok, err := parseCPUStatLine("cpu2 10 11 12 13 14 15 16 17 18 19")
+	got, ok, err := parseCPUStatLine("cpu2 10 11 12 13 14 15 16 17 18 19", 100)
 	if err != nil {
 		t.Fatalf("parseCPUStatLine: %v", err)
 	}
 	if !ok {
 		t.Fatal("ok = false, want true")
 	}
-	if got.CPU != 2 || got.User != 10 || got.Idle != 13 {
+	if got.CPU != 2 || got.User != 100 || got.Idle != 130 {
 		t.Fatalf("parsed stats = %#v", got)
 	}
-	if got.GuestNice == nil || *got.GuestNice != 19 {
+	if got.GuestNice == nil || *got.GuestNice != 190 {
 		t.Fatalf("guestnice = %#v, want 19", got.GuestNice)
 	}
 }
@@ -44,10 +44,10 @@ func TestParseCPUStatLine(t *testing.T) {
 func TestParseCPUStatLineSkipCases(t *testing.T) {
 	t.Parallel()
 
-	if _, ok, err := parseCPUStatLine("cpu 1 2 3 4"); err != nil || ok {
+	if _, ok, err := parseCPUStatLine("cpu 1 2 3 4", 100); err != nil || ok {
 		t.Fatalf("aggregate cpu should be skipped: ok=%v err=%v", ok, err)
 	}
-	if _, ok, err := parseCPUStatLine("cpuX 1 2 3 4"); err != nil || ok {
+	if _, ok, err := parseCPUStatLine("cpuX 1 2 3 4", 100); err != nil || ok {
 		t.Fatalf("invalid cpu index should be skipped: ok=%v err=%v", ok, err)
 	}
 }
